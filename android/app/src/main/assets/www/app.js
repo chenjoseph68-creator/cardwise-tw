@@ -1,6 +1,6 @@
 import { api, detectRuntimeMode, getRuntimeMode } from "./offline_engine.js";
 
-const APP_VERSION = "2.2.0";
+const APP_VERSION = "2.3.0";
 
 function getAppVersionInfo() {
   try {
@@ -27,6 +27,90 @@ function getAppVersionInfo() {
     isNativeApk: false,
     label: `v${v}（${getRuntimeMode() === "offline_apk" ? "離線版" : "網頁伺服器版"}）`,
   };
+}
+
+// Per-card explicit network -> tier mapping where banks issue distinct tiers per network
+const CARD_NETWORK_TIERS = {
+  ctbc_linepay: {
+    VISA: ["御璽卡", "鼎極無限卡"],
+    JCB: ["晶緻卡", "極緻卡"],
+    Mastercard: ["鈦金卡"],
+  },
+  ctbc_uniopen: {
+    Mastercard: ["鈦金卡", "世界卡"],
+    VISA: ["御璽卡", "無限卡"],
+  },
+};
+
+function splitAtomicTiers(rawTiers) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of rawTiers || []) {
+    for (const part of String(raw).split("/")) {
+      let t = part.trim();
+      if (!t) continue;
+      if (t === "無限") t = "無限卡";
+      else if (t === "世界") t = "世界卡";
+      else if (t === "御璽") t = "御璽卡";
+      else if (t === "鈦金") t = "鈦金卡";
+      else if (t === "晶緻") t = "晶緻卡";
+      else if (t === "極緻") t = "極緻卡";
+      if (!seen.has(t)) {
+        seen.add(t);
+        out.push(t);
+      }
+    }
+  }
+  return out;
+}
+
+function tierMatchesNetwork(tier, network) {
+  const net = String(network || "").toUpperCase();
+  const isVisaOnly = /御璽|無限/.test(tier);
+  const isMcOnly = /鈦金|鈦商|世界/.test(tier);
+  const isJcbOnly = /晶緻|極緻/.test(tier);
+  const isAeOnly = /簽帳白金|信用白金/.test(tier);
+
+  if (isVisaOnly) return net === "VISA";
+  if (isMcOnly) return net === "MASTERCARD";
+  if (isJcbOnly) return net === "JCB";
+  if (isAeOnly) return net === "AMERICAN EXPRESS" || net === "AE" || net === "AMEX";
+  // Generic tiers (白金卡, 普卡, 鼎極卡, 輕旅卡, 里享卡, 簽帳金融卡) belong to any network of the card
+  return true;
+}
+
+function getTiersForNetwork(card, network) {
+  if (CARD_NETWORK_TIERS[card.id]?.[network]) {
+    return CARD_NETWORK_TIERS[card.id][network];
+  }
+  const atomic = splitAtomicTiers(card.tiers);
+  const filtered = atomic.filter((t) => tierMatchesNetwork(t, network));
+  if (filtered.length > 0) return filtered;
+
+  // Fallback default tier for that network if card metadata omitted its network-specific name
+  const net = String(network || "").toUpperCase();
+  if (net === "JCB") return ["晶緻卡"];
+  if (net === "MASTERCARD") return ["鈦金卡"];
+  if (net === "VISA") return ["御璽卡"];
+  return atomic.length > 0 ? atomic : ["一般卡"];
+}
+
+function isTopTierLabel(tier) {
+  return /無限|世界|極緻|鼎極|鼎尊|世界之極/.test(String(tier || ""));
+}
+
+function pickMatchingTierForNetwork(card, newNetwork, prevTier, ownedSet = new Set()) {
+  const validTiers = getTiersForNetwork(card, newNetwork);
+  if (validTiers.includes(prevTier) && !ownedSet.has(`${newNetwork}::${prevTier}`)) {
+    return prevTier;
+  }
+  const wantTop = isTopTierLabel(prevTier);
+  const levelMatch = validTiers.find(
+    (t) => isTopTierLabel(t) === wantTop && !ownedSet.has(`${newNetwork}::${t}`)
+  );
+  if (levelMatch) return levelMatch;
+  const anyUnowned = validTiers.find((t) => !ownedSet.has(`${newNetwork}::${t}`));
+  return anyUnowned || validTiers[0];
 }
 
 const PAYMENT_LABELS = {
@@ -140,9 +224,17 @@ function pickNextUnownedCombo(card) {
   const owned = new Set(
     (card.wallet_variants || []).map((v) => `${v.selected_network}::${v.selected_tier}`)
   );
-  // First try cycling through different networks with matching/default tier, then different tiers
+  // Pass 1: pick the first tier of each unowned network (e.g. LINE Pay VISA -> JCB -> Mastercard)
   for (const net of card.networks) {
-    for (const tier of card.tiers) {
+    const validTiers = getTiersForNetwork(card, net);
+    const hasNetwork = (card.wallet_variants || []).some((v) => v.selected_network === net);
+    if (!hasNetwork && validTiers[0] && !owned.has(`${net}::${validTiers[0]}`)) {
+      return { network: net, tier: validTiers[0] };
+    }
+  }
+  // Pass 2: pick additional valid tiers within each network (e.g. uniopen 世界卡, LINE Pay 極緻卡)
+  for (const net of card.networks) {
+    for (const tier of getTiersForNetwork(card, net)) {
       if (!owned.has(`${net}::${tier}`)) {
         return { network: net, tier };
       }
@@ -707,13 +799,13 @@ function renderWalletCatalog() {
           <div class="variants-list">
             ${variants
               .map((v) => {
-                // Ensure current legacy tier value stays selectable if not in c.tiers
                 const netOpts = c.networks.includes(v.selected_network)
                   ? c.networks
                   : [v.selected_network, ...c.networks];
-                const tierOpts = c.tiers.includes(v.selected_tier)
-                  ? c.tiers
-                  : [v.selected_tier, ...c.tiers];
+                const validTiers = getTiersForNetwork(c, v.selected_network);
+                const tierOpts = validTiers.includes(v.selected_tier)
+                  ? validTiers
+                  : [v.selected_tier, ...validTiers];
                 return `
                   <div class="variant-row" data-variant-row="${escHtml(v.wallet_id)}" data-card-id="${escHtml(c.id)}">
                     <select data-variant-net="${escHtml(v.wallet_id)}" aria-label="國際組織">
@@ -964,7 +1056,12 @@ function syncScenarioInputsFromState() {
   updateAdvancedSummary();
 }
 
-async function runBulkSync(target, remoteBundleUrl = "") {
+async function runBulkSync(target, remoteBundleUrl = "", triggerBtn = null) {
+  const allSyncBtns = $$(".sync-action-btn");
+  allSyncBtns.forEach((b) => {
+    b.classList.toggle("active", b === triggerBtn);
+    b.disabled = true;
+  });
   const resultBox = $("#sync-result-box");
   resultBox.classList.remove("hidden");
   resultBox.innerHTML = `<div>⏳ 正在更新最新信用卡與優惠資料，請稍候…</div>`;
@@ -978,6 +1075,10 @@ async function runBulkSync(target, remoteBundleUrl = "") {
     await refreshAll();
   } catch (err) {
     resultBox.innerHTML = `<div style="color:var(--coral);">更新失敗：${escHtml(err.message)}</div>`;
+  } finally {
+    allSyncBtns.forEach((b) => {
+      b.disabled = false;
+    });
   }
 }
 
@@ -987,6 +1088,7 @@ function bindEvents() {
 
   // Header & Tab 3 Sync Modal
   const openSyncModal = () => {
+    $$(".sync-action-btn").forEach((b) => b.classList.remove("active"));
     $("#sync-result-box").classList.add("hidden");
     $("#sync-modal").classList.remove("hidden");
   };
@@ -997,12 +1099,12 @@ function bindEvents() {
   $("#sync-modal").addEventListener("click", (e) => {
     if (e.target.id === "sync-modal") closeSyncModal();
   });
-  $("#btn-sync-wallet").addEventListener("click", () => runBulkSync("wallet"));
-  $("#btn-sync-all").addEventListener("click", () => runBulkSync("all"));
-  $("#btn-sync-remote-url").addEventListener("click", () => {
+  $("#btn-sync-wallet").addEventListener("click", (e) => runBulkSync("wallet", "", e.currentTarget));
+  $("#btn-sync-all").addEventListener("click", (e) => runBulkSync("all", "", e.currentTarget));
+  $("#btn-sync-remote-url").addEventListener("click", (e) => {
     const url = $("#input-remote-bundle-url").value.trim();
     if (!url) return showToast("請先輸入遠端 catalog_bundle.json 網址");
-    runBulkSync("all", url);
+    runBulkSync("all", url, e.currentTarget);
   });
   $("#btn-sync-jump-parser").addEventListener("click", () => {
     closeSyncModal();
@@ -1326,8 +1428,18 @@ function bindEvents() {
     const oldWid = row.dataset.variantRow;
     const cid = row.dataset.cardId;
     const newNet = row.querySelector("[data-variant-net]").value;
-    const newTier = row.querySelector("[data-variant-tier]").value;
+    let newTier = row.querySelector("[data-variant-tier]").value;
     const card = state.cards.find((c) => c.id === cid);
+
+    if (netSel && card) {
+      const otherOwned = new Set(
+        (card.wallet_variants || [])
+          .filter((v) => v.wallet_id !== oldWid)
+          .map((v) => `${v.selected_network}::${v.selected_tier}`)
+      );
+      newTier = pickMatchingTierForNetwork(card, newNet, newTier, otherOwned);
+    }
+
     try {
       await api("/api/wallet", {
         method: "POST",

@@ -1891,3 +1891,50 @@ body {
   border: 1px solid hsl(172, 40%, 82%);
   line-height: 1.4;
 }
+
+/* ========== V2.3 Fix: Sync Modal Selected Button Colors & Touch-Safe Active States ========== */
+
+.sync-action-btn {
+  border: 1.5px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 9px 13px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+}
+
+.sync-action-btn.active {
+  background: var(--jade);
+  border-color: var(--jade);
+  color: #ffffff;
+}
+
+.sync-action-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+@media (hover: hover) {
+  .sync-action-btn:not(.active):hover {
+    border-color: var(--jade);
+    background: var(--jade-soft);
+    color: var(--jade-text);
+  }
+}
+
+/* Guarantee active pills/buttons always keep solid jade & crisp white text even on touch WebViews */
+.filter-chip.active,
+.filter-chip.active:hover,
+.filter-chip.active:focus,
+.preset-chip.active,
+.preset-chip.active:hover,
+.preset-chip.active:focus {
+  background: var(--jade);
+  border-color: var(--jade);
+  color: #ffffff;
+}

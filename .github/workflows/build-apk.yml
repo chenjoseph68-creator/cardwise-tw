@@ -55,29 +55,24 @@ jobs:
         run: |
           rm -f android/app/cardwise-release.jks
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk dist/CardWise-TW-v2.2.0.apk
-          ls -lh dist/CardWise-TW-v2.2.0.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist/CardWise-TW-v2.3.0.apk
+          ls -lh dist/CardWise-TW-v2.3.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: CardWise-TW-APK
-          path: dist/CardWise-TW-v2.2.0.apk
+          path: dist/CardWise-TW-v2.3.0.apk
 
       - name: Publish Direct Download Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: CardWise 台灣刷卡顧問 Android APK (v2.2.0)
+          name: CardWise 台灣刷卡顧問 Android APK (v2.3.0)
           body: |
-            ## CardWise 台灣刷卡顧問 v2.2.0 (Android APK)
-            - **固定正式簽章金鑰**：從 **v2.2.0** 起，之後每一次更新版本（v2.3、v2.4…）都可直接點 APK **無痛覆蓋升級**，不用再先刪除舊版！
-            - **App 內版本號顯示**：頂部標題列與「換算設定」頁面皆會即時顯示目前安裝的版本號與 Build 編號。
-            - **同卡多卡種／多卡等支援**：同一張卡可同時加入多種卡組織（如 LINE Pay VISA／JCB／Mastercard）或不同卡等（如 uniopen 世界卡＋鈦金卡）。
-            - 完整收錄全台 **33 家發卡銀行**（131 張信用卡、287 條 2026 優惠規則）、出門卡包、官方來源連結與官網活動登錄直達按鈕。
-
-            ### 安裝方式
-            - 若您手機目前是舊版測試簽章（v2.0.0 / v2.1.0），請**先匯出備份並移除舊版一次**，再安裝 `CardWise-TW-v2.2.0.apk`。
-            - **從 v2.2.0 之後的所有未來版本，皆可直接下載覆蓋更新，無需再移除舊版！**
-          files: dist/CardWise-TW-v2.2.0.apk
+            ## CardWise 台灣刷卡顧問 v2.3.0 (Android APK)
+            - **依卡種自動篩選對應卡等**：選擇 JCB 時只顯示 JCB 卡等（晶緻卡／極緻卡）、選擇 VISA 只顯示御璽／無限卡、選擇 Mastercard 只顯示鈦金／世界卡；切換卡種時也會自動對應同等級卡等！
+            - **修復手動更新視窗已選按鈕顏色 Bug**：修正一鍵更新卡片與優惠按鈕的選取高亮與 Android 觸控殘留色彩問題。
+            - **支援從 v2.2.0 直接覆蓋升級**：採用相同固定簽章金鑰，下載 `CardWise-TW-v2.3.0.apk` 直接安裝即可無痛覆蓋升級並保留所有卡片與出門卡包！
+          files: dist/CardWise-TW-v2.3.0.apk
           make_latest: true
