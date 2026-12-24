@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feat/v2-apk ]
   workflow_dispatch:
 
 permissions:
