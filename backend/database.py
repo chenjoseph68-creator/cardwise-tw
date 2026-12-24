@@ -8,6 +8,13 @@ from pathlib import Path
 DB_PATH = Path(os.environ.get("CARDWISE_DB_PATH", Path(__file__).parent / "cardwise.db"))
 
 
+def make_wallet_id(card_id: str, network: str, tier: str) -> str:
+    """Deterministic, URL-safe unique key for a specific owned card variant (card + network + tier)."""
+    safe_net = (network or "VISA").strip().replace("/", "-").replace("::", "-")
+    safe_tier = (tier or "一般卡").strip().replace("/", "-").replace("::", "-")
+    return f"{card_id}::{safe_net}::{safe_tier}"
+
+
 @contextmanager
 def get_conn():
     conn = sqlite3.connect(str(DB_PATH), timeout=30.0)
@@ -24,10 +31,89 @@ def get_conn():
         conn.close()
 
 
+def _table_columns(conn, table: str) -> list[str]:
+    return [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+
+
 def _ensure_column(conn, table: str, col: str, ddl: str):
-    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
-    if col not in cols:
+    if col not in _table_columns(conn, table):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
+def _migrate_multi_variant_wallet(conn):
+    """
+    Losslessly upgrade legacy single-copy user_wallet(card_id PK) and carry_profile_cards(profile_id, card_id)
+    to multi-variant user_wallet(wallet_id PK, card_id, selected_network, selected_tier, ...)
+    and carry_profile_cards(profile_id, wallet_id).
+    """
+    uw_cols = _table_columns(conn, "user_wallet")
+    if uw_cols and "wallet_id" not in uw_cols:
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        old_wallet = conn.execute("SELECT * FROM user_wallet").fetchall()
+        old_profile_cards = []
+        cpc_cols = _table_columns(conn, "carry_profile_cards")
+        if cpc_cols:
+            old_profile_cards = conn.execute("SELECT * FROM carry_profile_cards").fetchall()
+
+        conn.execute("DROP TABLE IF EXISTS carry_profile_cards")
+        conn.execute("DROP TABLE IF EXISTS user_wallet")
+
+        conn.executescript(
+            """
+            CREATE TABLE user_wallet (
+                wallet_id TEXT PRIMARY KEY,
+                card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+                selected_network TEXT NOT NULL,
+                selected_tier TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                monthly_spent_twd INTEGER NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
+                added_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_user_wallet_card_id ON user_wallet(card_id);
+
+            CREATE TABLE carry_profile_cards (
+                profile_id TEXT NOT NULL REFERENCES carry_profiles(id) ON DELETE CASCADE,
+                wallet_id TEXT NOT NULL REFERENCES user_wallet(wallet_id) ON DELETE CASCADE,
+                PRIMARY KEY (profile_id, wallet_id)
+            );
+            """
+        )
+
+        card_to_wid: dict[str, str] = {}
+        for row in old_wallet:
+            r = dict(row)
+            wid = make_wallet_id(r["card_id"], r["selected_network"], r["selected_tier"])
+            card_to_wid[r["card_id"]] = wid
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO user_wallet
+                (wallet_id, card_id, selected_network, selected_tier, is_active, monthly_spent_twd, notes, added_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    wid,
+                    r["card_id"],
+                    r["selected_network"],
+                    r["selected_tier"],
+                    r.get("is_active", 1),
+                    r.get("monthly_spent_twd", 0),
+                    r.get("notes", ""),
+                    r.get("added_at", datetime.now().isoformat(timespec="seconds")),
+                ),
+            )
+
+        for pr in old_profile_cards:
+            p = dict(pr)
+            wid = card_to_wid.get(p.get("card_id", ""))
+            if wid:
+                conn.execute(
+                    "INSERT OR IGNORE INTO carry_profile_cards (profile_id, wallet_id) VALUES (?, ?)",
+                    (p["profile_id"], wid),
+                )
+
+        conn.execute("PRAGMA foreign_keys = ON;")
 
 
 def init_db():
@@ -59,7 +145,8 @@ def init_db():
             );
 
             CREATE TABLE IF NOT EXISTS user_wallet (
-                card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+                wallet_id TEXT PRIMARY KEY,
+                card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
                 selected_network TEXT NOT NULL,
                 selected_tier TEXT NOT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
@@ -78,8 +165,8 @@ def init_db():
 
             CREATE TABLE IF NOT EXISTS carry_profile_cards (
                 profile_id TEXT NOT NULL REFERENCES carry_profiles(id) ON DELETE CASCADE,
-                card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-                PRIMARY KEY (profile_id, card_id)
+                wallet_id TEXT NOT NULL REFERENCES user_wallet(wallet_id) ON DELETE CASCADE,
+                PRIMARY KEY (profile_id, wallet_id)
             );
 
             CREATE TABLE IF NOT EXISTS currency_rates (
@@ -139,6 +226,8 @@ def init_db():
         # Safe migrations for pre-existing DBs
         _ensure_column(conn, "banks", "registration_url", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "promos", "registration_url", "TEXT NOT NULL DEFAULT ''")
+        _migrate_multi_variant_wallet(conn)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_user_wallet_card_id ON user_wallet(card_id)")
 
 
 def seed_if_empty():
@@ -178,9 +267,12 @@ def seed_if_empty():
         for card in CARDS:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO cards
+                INSERT INTO cards
                 (id, bank_id, name, category, networks, tiers, primary_currency, annual_fee_note, official_url, accent_color, summary, sort_order)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    networks = excluded.networks,
+                    tiers = excluded.tiers
                 """,
                 (
                     card["id"],
@@ -247,13 +339,15 @@ def seed_if_empty():
         wallet_count = conn.execute("SELECT COUNT(*) FROM user_wallet").fetchone()[0]
         if wallet_count == 0:
             for item in DEFAULT_WALLET:
+                wid = make_wallet_id(item["card_id"], item["selected_network"], item["selected_tier"])
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO user_wallet
-                    (card_id, selected_network, selected_tier, is_active, monthly_spent_twd, notes, added_at)
-                    VALUES (?, ?, ?, 1, 0, ?, ?)
+                    (wallet_id, card_id, selected_network, selected_tier, is_active, monthly_spent_twd, notes, added_at)
+                    VALUES (?, ?, ?, ?, 1, 0, ?, ?)
                     """,
                     (
+                        wid,
                         item["card_id"],
                         item["selected_network"],
                         item["selected_tier"],
@@ -262,7 +356,6 @@ def seed_if_empty():
                     ),
                 )
 
-        # Seed starter carry profiles (preserving user's existing owned cards in the default outing profile)
         profile_count = conn.execute("SELECT COUNT(*) FROM carry_profiles").fetchone()[0]
         if profile_count == 0:
             conn.execute(
@@ -277,10 +370,9 @@ def seed_if_empty():
                 "INSERT INTO carry_profiles (id, name, icon, is_active, created_at) VALUES (?, ?, ?, 0, ?)",
                 ("online_pay", "網購／行動支付卡包", "📱", now),
             )
-            owned_ids = [r[0] for r in conn.execute("SELECT card_id FROM user_wallet").fetchall()]
-            # Pre-populate default outing profile with up to 5 of the user's owned cards
-            for cid in owned_ids[:5]:
+            owned_wids = [r[0] for r in conn.execute("SELECT wallet_id FROM user_wallet").fetchall()]
+            for wid in owned_wids[:5]:
                 conn.execute(
-                    "INSERT OR IGNORE INTO carry_profile_cards (profile_id, card_id) VALUES ('outing_now', ?)",
-                    (cid,),
+                    "INSERT OR IGNORE INTO carry_profile_cards (profile_id, wallet_id) VALUES ('outing_now', ?)",
+                    (wid,),
                 )

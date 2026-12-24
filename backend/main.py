@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from database import DB_PATH, get_conn, init_db, seed_if_empty
+from database import DB_PATH, get_conn, init_db, make_wallet_id, seed_if_empty
 from engine import build_source_info, evaluate_promo_status, recommend_cards
 from scraper import (
     fetch_url_text,
@@ -24,7 +24,7 @@ from scraper import (
 init_db()
 seed_if_empty()
 
-app = FastAPI(title="CardWise TW — 台灣全銀行信用卡優惠分析引擎", version="2.0.0")
+app = FastAPI(title="CardWise TW — 台灣全銀行信用卡優惠分析引擎", version="2.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -75,8 +75,8 @@ def _load_all_context():
             c["bank_registration_url"] = b.get("registration_url") or b.get("official_url") or c["official_url"]
             cards.append(c)
 
-        wallet_rows = conn.execute("SELECT * FROM user_wallet").fetchall()
-        wallet_map = {r["card_id"]: dict(r) for r in wallet_rows}
+        wallet_rows = conn.execute("SELECT * FROM user_wallet ORDER BY added_at ASC, wallet_id ASC").fetchall()
+        wallet_items = [dict(r) for r in wallet_rows]
 
         rate_rows = conn.execute("SELECT * FROM currency_rates").fetchall()
         rates_map = {r["currency_code"]: dict(r) for r in rate_rows}
@@ -87,7 +87,7 @@ def _load_all_context():
             p = _row_to_promo(r)
             promos_by_card.setdefault(p["card_id"], []).append(p)
 
-    return cards, wallet_map, promos_by_card, rates_map
+    return cards, wallet_items, promos_by_card, rates_map
 
 
 def _load_profiles(conn) -> list[dict[str, Any]]:
@@ -96,22 +96,25 @@ def _load_profiles(conn) -> list[dict[str, Any]]:
     ).fetchall()
     mapping_rows = conn.execute(
         """
-        SELECT cpc.profile_id, cpc.card_id
+        SELECT cpc.profile_id, cpc.wallet_id, uw.card_id
         FROM carry_profile_cards cpc
-        JOIN user_wallet uw ON uw.card_id = cpc.card_id
+        JOIN user_wallet uw ON uw.wallet_id = cpc.wallet_id
         """
     ).fetchall()
-    by_profile: dict[str, list[str]] = {}
+    wids_by_profile: dict[str, list[str]] = {}
+    cids_by_profile: dict[str, set[str]] = {}
     for mr in mapping_rows:
-        by_profile.setdefault(mr["profile_id"], []).append(mr["card_id"])
+        wids_by_profile.setdefault(mr["profile_id"], []).append(mr["wallet_id"])
+        cids_by_profile.setdefault(mr["profile_id"], set()).add(mr["card_id"])
 
     out = []
     for r in rows:
         d = dict(r)
         d["is_active"] = bool(d["is_active"])
-        cids = by_profile.get(d["id"], [])
-        d["card_ids"] = cids
-        d["card_count"] = len(cids)
+        wids = wids_by_profile.get(d["id"], [])
+        d["wallet_ids"] = wids
+        d["card_ids"] = list(cids_by_profile.get(d["id"], set()))
+        d["card_count"] = len(wids)
         out.append(d)
     return out
 
@@ -122,6 +125,7 @@ class WalletUpsert(BaseModel):
     card_id: str
     selected_network: str
     selected_tier: str
+    old_wallet_id: Optional[str] = None
     monthly_spent_twd: int = 0
     notes: str = ""
 
@@ -129,6 +133,7 @@ class WalletUpsert(BaseModel):
 class ProfileCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=40)
     icon: str = "🎒"
+    wallet_ids: list[str] = []
     card_ids: list[str] = []
     set_active: bool = True
 
@@ -137,11 +142,13 @@ class ProfileUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=40)
     icon: Optional[str] = None
     is_active: Optional[bool] = None
+    wallet_ids: Optional[list[str]] = None
     card_ids: Optional[list[str]] = None
 
 
 class ProfileToggleCard(BaseModel):
-    card_id: str
+    wallet_id: Optional[str] = None
+    card_id: Optional[str] = None
 
 
 class CurrencyRateUpdate(BaseModel):
@@ -256,12 +263,16 @@ def list_banks():
 
 @app.get("/api/cards")
 def list_cards(bank_id: Optional[str] = Query(None)):
-    cards, wallet_map, promos_by_card, rates_map = _load_all_context()
+    cards, wallet_items, promos_by_card, rates_map = _load_all_context()
+    variants_by_card: dict[str, list[dict[str, Any]]] = {}
+    for w in wallet_items:
+        variants_by_card.setdefault(w["card_id"], []).append(w)
+
     out = []
     for c in cards:
         if bank_id and bank_id != "all" and c["bank_id"] != bank_id:
             continue
-        w = wallet_map.get(c["id"])
+        variants = variants_by_card.get(c["id"], [])
         p_list = [p for p in promos_by_card.get(c["id"], []) if p["is_active"]]
         expiring_cnt = sum(1 for p in p_list if p["status"] == "expiring_soon")
         reg_cnt = sum(1 for p in p_list if p["requires_registration"])
@@ -271,8 +282,10 @@ def list_cards(bank_id: Optional[str] = Query(None)):
                 **c,
                 "primary_currency_name": cinfo["display_name"],
                 "primary_currency_rate": cinfo["twd_per_unit"],
-                "in_wallet": w is not None,
-                "wallet": w,
+                "in_wallet": len(variants) > 0,
+                "wallet_count": len(variants),
+                "wallet_variants": variants,
+                "wallet": variants[0] if variants else None,
                 "promo_count": len(p_list),
                 "expiring_promo_count": expiring_cnt,
                 "registration_promo_count": reg_cnt,
@@ -283,10 +296,11 @@ def list_cards(bank_id: Optional[str] = Query(None)):
 
 @app.get("/api/wallet")
 def get_wallet():
-    cards, wallet_map, _, rates_map = _load_all_context()
+    cards, wallet_items, _, rates_map = _load_all_context()
     card_map = {c["id"]: c for c in cards}
     items = []
-    for cid, w in wallet_map.items():
+    for w in wallet_items:
+        cid = w["card_id"]
         if cid in card_map:
             c = card_map[cid]
             cinfo = rates_map.get(c["primary_currency"], {"display_name": c["primary_currency"]})
@@ -297,45 +311,88 @@ def get_wallet():
                     "primary_currency_name": cinfo["display_name"],
                 }
             )
-    items.sort(key=lambda x: x["card"]["sort_order"])
+    items.sort(key=lambda x: (x["card"]["sort_order"], x["selected_network"], x["selected_tier"]))
     return items
 
 
 @app.post("/api/wallet")
 def upsert_wallet(payload: WalletUpsert):
     now = datetime.now().isoformat(timespec="seconds")
+    new_wid = make_wallet_id(payload.card_id, payload.selected_network, payload.selected_tier)
     with get_conn() as conn:
         exists = conn.execute("SELECT id FROM cards WHERE id = ?", (payload.card_id,)).fetchone()
         if not exists:
             raise HTTPException(status_code=404, detail="找不到指定信用卡")
-        conn.execute(
-            """
-            INSERT INTO user_wallet (card_id, selected_network, selected_tier, is_active, monthly_spent_twd, notes, added_at)
-            VALUES (?, ?, ?, 1, ?, ?, ?)
-            ON CONFLICT(card_id) DO UPDATE SET
-                selected_network = excluded.selected_network,
-                selected_tier = excluded.selected_tier,
-                monthly_spent_twd = excluded.monthly_spent_twd,
-                notes = excluded.notes
-            """,
-            (
-                payload.card_id,
-                payload.selected_network,
-                payload.selected_tier,
-                payload.monthly_spent_twd,
-                payload.notes,
-                now,
-            ),
-        )
-    return {"ok": True, "card_id": payload.card_id}
+
+        old_wid = payload.old_wallet_id
+        if old_wid and old_wid != new_wid:
+            # Check if target combination already exists
+            dup = conn.execute("SELECT 1 FROM user_wallet WHERE wallet_id = ?", (new_wid,)).fetchone()
+            if dup:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"您已持有「{payload.selected_network} · {payload.selected_tier}」，請選擇其他卡種或卡等",
+                )
+            # Preserve carry profile membership when renaming/updating a variant
+            profile_ids = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT profile_id FROM carry_profile_cards WHERE wallet_id = ?", (old_wid,)
+                ).fetchall()
+            ]
+            old_row = conn.execute("SELECT added_at FROM user_wallet WHERE wallet_id = ?", (old_wid,)).fetchone()
+            added_at = old_row["added_at"] if old_row else now
+            conn.execute(
+                """
+                INSERT INTO user_wallet (wallet_id, card_id, selected_network, selected_tier, is_active, monthly_spent_twd, notes, added_at)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+                """,
+                (
+                    new_wid,
+                    payload.card_id,
+                    payload.selected_network,
+                    payload.selected_tier,
+                    payload.monthly_spent_twd,
+                    payload.notes,
+                    added_at,
+                ),
+            )
+            for pid in profile_ids:
+                conn.execute(
+                    "INSERT OR IGNORE INTO carry_profile_cards (profile_id, wallet_id) VALUES (?, ?)",
+                    (pid, new_wid),
+                )
+            conn.execute("DELETE FROM user_wallet WHERE wallet_id = ?", (old_wid,))
+        else:
+            conn.execute(
+                """
+                INSERT INTO user_wallet (wallet_id, card_id, selected_network, selected_tier, is_active, monthly_spent_twd, notes, added_at)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+                ON CONFLICT(wallet_id) DO UPDATE SET
+                    monthly_spent_twd = excluded.monthly_spent_twd,
+                    notes = excluded.notes
+                """,
+                (
+                    new_wid,
+                    payload.card_id,
+                    payload.selected_network,
+                    payload.selected_tier,
+                    payload.monthly_spent_twd,
+                    payload.notes,
+                    now,
+                ),
+            )
+    return {"ok": True, "wallet_id": new_wid, "card_id": payload.card_id}
 
 
-@app.delete("/api/wallet/{card_id}")
-def delete_wallet_card(card_id: str):
+@app.delete("/api/wallet/{wallet_id:path}")
+def delete_wallet_card(wallet_id: str):
     with get_conn() as conn:
-        conn.execute("DELETE FROM carry_profile_cards WHERE card_id = ?", (card_id,))
-        conn.execute("DELETE FROM user_wallet WHERE card_id = ?", (card_id,))
-    return {"ok": True, "card_id": card_id}
+        cur = conn.execute("DELETE FROM user_wallet WHERE wallet_id = ?", (wallet_id,))
+        if cur.rowcount == 0:
+            # Fallback if caller passed bare card_id
+            conn.execute("DELETE FROM user_wallet WHERE card_id = ?", (wallet_id,))
+    return {"ok": True, "wallet_id": wallet_id}
 
 
 # ---------- Carry Profiles (出門帶的卡) ----------
@@ -357,12 +414,13 @@ def create_profile(payload: ProfileCreate):
             "INSERT INTO carry_profiles (id, name, icon, is_active, created_at) VALUES (?, ?, ?, ?, ?)",
             (pid, payload.name.strip(), payload.icon or "🎒", 1 if payload.set_active else 0, now),
         )
-        owned = {r[0] for r in conn.execute("SELECT card_id FROM user_wallet").fetchall()}
-        for cid in payload.card_ids:
-            if cid in owned:
+        owned_wids = {r[0] for r in conn.execute("SELECT wallet_id FROM user_wallet").fetchall()}
+        targets = payload.wallet_ids or payload.card_ids
+        for wid in targets:
+            if wid in owned_wids:
                 conn.execute(
-                    "INSERT OR IGNORE INTO carry_profile_cards (profile_id, card_id) VALUES (?, ?)",
-                    (pid, cid),
+                    "INSERT OR IGNORE INTO carry_profile_cards (profile_id, wallet_id) VALUES (?, ?)",
+                    (pid, wid),
                 )
         profiles = _load_profiles(conn)
     return {"ok": True, "id": pid, "profiles": profiles}
@@ -381,14 +439,15 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
         if payload.is_active is True:
             conn.execute("UPDATE carry_profiles SET is_active = 0")
             conn.execute("UPDATE carry_profiles SET is_active = 1 WHERE id = ?", (profile_id,))
-        if payload.card_ids is not None:
-            owned = {r[0] for r in conn.execute("SELECT card_id FROM user_wallet").fetchall()}
+        target_ids = payload.wallet_ids if payload.wallet_ids is not None else payload.card_ids
+        if target_ids is not None:
+            owned_wids = {r[0] for r in conn.execute("SELECT wallet_id FROM user_wallet").fetchall()}
             conn.execute("DELETE FROM carry_profile_cards WHERE profile_id = ?", (profile_id,))
-            for cid in payload.card_ids:
-                if cid in owned:
+            for wid in target_ids:
+                if wid in owned_wids:
                     conn.execute(
-                        "INSERT OR IGNORE INTO carry_profile_cards (profile_id, card_id) VALUES (?, ?)",
-                        (profile_id, cid),
+                        "INSERT OR IGNORE INTO carry_profile_cards (profile_id, wallet_id) VALUES (?, ?)",
+                        (profile_id, wid),
                     )
         profiles = _load_profiles(conn)
     return {"ok": True, "profiles": profiles}
@@ -400,23 +459,29 @@ def toggle_profile_card(profile_id: str, payload: ProfileToggleCard):
         exists = conn.execute("SELECT id FROM carry_profiles WHERE id = ?", (profile_id,)).fetchone()
         if not exists:
             raise HTTPException(status_code=404, detail="找不到指定的出門卡包")
-        in_wallet = conn.execute("SELECT 1 FROM user_wallet WHERE card_id = ?", (payload.card_id,)).fetchone()
+        wid = payload.wallet_id
+        if not wid and payload.card_id:
+            row = conn.execute("SELECT wallet_id FROM user_wallet WHERE card_id = ? LIMIT 1", (payload.card_id,)).fetchone()
+            wid = row["wallet_id"] if row else None
+        if not wid:
+            raise HTTPException(status_code=400, detail="請先將此卡加入「我擁有的卡」後，再放入出門卡包")
+        in_wallet = conn.execute("SELECT 1 FROM user_wallet WHERE wallet_id = ?", (wid,)).fetchone()
         if not in_wallet:
             raise HTTPException(status_code=400, detail="請先將此卡加入「我擁有的卡」後，再放入出門卡包")
         cur = conn.execute(
-            "SELECT 1 FROM carry_profile_cards WHERE profile_id = ? AND card_id = ?",
-            (profile_id, payload.card_id),
+            "SELECT 1 FROM carry_profile_cards WHERE profile_id = ? AND wallet_id = ?",
+            (profile_id, wid),
         ).fetchone()
         if cur:
             conn.execute(
-                "DELETE FROM carry_profile_cards WHERE profile_id = ? AND card_id = ?",
-                (profile_id, payload.card_id),
+                "DELETE FROM carry_profile_cards WHERE profile_id = ? AND wallet_id = ?",
+                (profile_id, wid),
             )
             included = False
         else:
             conn.execute(
-                "INSERT INTO carry_profile_cards (profile_id, card_id) VALUES (?, ?)",
-                (profile_id, payload.card_id),
+                "INSERT INTO carry_profile_cards (profile_id, wallet_id) VALUES (?, ?)",
+                (profile_id, wid),
             )
             included = True
         profiles = _load_profiles(conn)
@@ -478,13 +543,14 @@ def list_promos(
     bank_id: Optional[str] = Query(None),
     wallet_only: bool = Query(False),
 ):
-    cards, wallet_map, promos_by_card, rates_map = _load_all_context()
+    cards, wallet_items, promos_by_card, rates_map = _load_all_context()
+    owned_card_ids = {w["card_id"] for w in wallet_items}
     card_map = {c["id"]: c for c in cards}
     out = []
     for cid, plist in promos_by_card.items():
         if card_id and cid != card_id:
             continue
-        if wallet_only and cid not in wallet_map:
+        if wallet_only and cid not in owned_card_ids:
             continue
         card = card_map.get(cid)
         if bank_id and bank_id != "all" and card and card["bank_id"] != bank_id:
@@ -511,7 +577,7 @@ def list_promos(
                     "bank_accent_color": card["bank_accent_color"] if card else "#007A70",
                     "card_name": card["name"] if card else cid,
                     "card_accent": card["accent_color"] if card else "#007A70",
-                    "in_wallet": cid in wallet_map,
+                    "in_wallet": cid in owned_card_ids,
                     "currency_name": cinfo["display_name"],
                     "unit_label": cinfo["unit_label"],
                     "twd_per_unit": cinfo["twd_per_unit"],
@@ -614,7 +680,7 @@ def delete_promo(promo_id: str):
 
 @app.post("/api/recommend")
 def recommend(payload: RecommendRequest):
-    cards, wallet_map, promos_by_card, rates_map = _load_all_context()
+    cards, wallet_items, promos_by_card, rates_map = _load_all_context()
     if payload.bank_id and payload.bank_id != "all":
         cards = [c for c in cards if c["bank_id"] == payload.bank_id]
 
@@ -627,12 +693,12 @@ def recommend(payload: RecommendRequest):
         if active_profile is None:
             active_profile = next((p for p in profiles if p["is_active"]), profiles[0] if profiles else None)
 
-    carry_ids = active_profile["card_ids"] if active_profile else []
-    scenario["carry_card_ids"] = carry_ids
+    carry_wids = active_profile["wallet_ids"] if active_profile else []
+    scenario["carry_wallet_ids"] = carry_wids
 
     res = recommend_cards(
         cards=cards,
-        wallet_map=wallet_map,
+        wallet_map=wallet_items,
         promos_by_card=promos_by_card,
         currency_rates=rates_map,
         scenario=scenario,
@@ -786,9 +852,10 @@ def sync_all_catalog(payload: BulkSyncRequest):
 
     # Mode B: Re-seed built-in catalog + attempt live bank page fetch
     seed_if_empty()
-    cards, wallet_map, _, _ = _load_all_context()
+    cards, wallet_items, _, _ = _load_all_context()
+    owned_card_ids = {w["card_id"] for w in wallet_items}
     if payload.target == "wallet":
-        target_cards = [c for c in cards if c["id"] in wallet_map]
+        target_cards = [c for c in cards if c["id"] in owned_card_ids]
     elif payload.target == "bank" and payload.bank_id and payload.bank_id != "all":
         target_cards = [c for c in cards if c["bank_id"] == payload.bank_id]
     else:
@@ -1079,18 +1146,25 @@ def import_backup(payload: dict[str, Any]):
     now = datetime.now().isoformat(timespec="seconds")
     with get_conn() as conn:
         if isinstance(payload.get("wallet"), list):
+            conn.execute("DELETE FROM carry_profile_cards")
             conn.execute("DELETE FROM user_wallet")
+            card_to_wid: dict[str, str] = {}
             for w in payload["wallet"]:
+                net = w.get("selected_network", "VISA")
+                tier = w.get("selected_tier", "御璽卡")
+                wid = w.get("wallet_id") or make_wallet_id(w["card_id"], net, tier)
+                card_to_wid.setdefault(w["card_id"], wid)
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO user_wallet
-                    (card_id, selected_network, selected_tier, is_active, monthly_spent_twd, notes, added_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (wallet_id, card_id, selected_network, selected_tier, is_active, monthly_spent_twd, notes, added_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        wid,
                         w["card_id"],
-                        w.get("selected_network", "VISA"),
-                        w.get("selected_tier", "御璽卡"),
+                        net,
+                        tier,
                         1,
                         int(w.get("monthly_spent_twd", 0)),
                         w.get("notes", ""),
@@ -1100,6 +1174,10 @@ def import_backup(payload: dict[str, Any]):
         if isinstance(payload.get("profiles"), list) and payload["profiles"]:
             conn.execute("DELETE FROM carry_profile_cards")
             conn.execute("DELETE FROM carry_profiles")
+            owned_wids = {r[0] for r in conn.execute("SELECT wallet_id FROM user_wallet").fetchall()}
+            card_first_wid = {}
+            for r in conn.execute("SELECT wallet_id, card_id FROM user_wallet").fetchall():
+                card_first_wid.setdefault(r["card_id"], r["wallet_id"])
             for prof in payload["profiles"]:
                 conn.execute(
                     "INSERT INTO carry_profiles (id, name, icon, is_active, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -1111,11 +1189,14 @@ def import_backup(payload: dict[str, Any]):
                         prof.get("created_at", now),
                     ),
                 )
-                for cid in prof.get("card_ids", []):
-                    conn.execute(
-                        "INSERT OR IGNORE INTO carry_profile_cards (profile_id, card_id) VALUES (?, ?)",
-                        (prof["id"], cid),
-                    )
+                raw_ids = prof.get("wallet_ids") or prof.get("card_ids") or []
+                for rid in raw_ids:
+                    wid = rid if rid in owned_wids else card_first_wid.get(rid)
+                    if wid:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO carry_profile_cards (profile_id, wallet_id) VALUES (?, ?)",
+                            (prof["id"], wid),
+                        )
         if isinstance(payload.get("currency_rates"), list):
             for r in payload["currency_rates"]:
                 conn.execute(

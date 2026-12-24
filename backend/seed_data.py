@@ -147,7 +147,7 @@ CARDS = [
         "name": "LINE Pay 信用卡",
         "category": "日常點數",
         "networks": ["VISA", "JCB", "Mastercard"],
-        "tiers": ["御璽卡/晶緻卡", "鼎極卡"],
+        "tiers": ["御璽卡", "晶緻卡", "鈦金卡", "鼎極卡", "鼎極無限卡", "極緻卡"],
         "primary_currency": "LINE_POINTS",
         "annual_fee_note": "綁定 LINE Pay 期間享終身免年費（鼎極卡依規定）",
         "official_url": "https://www.ctbcbank.com/content/twrbo/zh_tw/cc_index/cc_product/cc_introduction_index/C_LINEPay.html",
@@ -161,7 +161,7 @@ CARDS = [
         "name": "uniopen 聯名卡",
         "category": "日常點數",
         "networks": ["Mastercard", "VISA"],
-        "tiers": ["鈦金卡/御璽卡", "世界卡"],
+        "tiers": ["鈦金卡", "御璽卡", "世界卡", "無限卡"],
         "primary_currency": "OPENPOINT",
         "annual_fee_note": "首年免年費，電子帳單或綁定任務次年免年費",
         "official_url": "https://www.ctbcbank.com/twrbo/zh_tw/cc_index/cc_product/cc_introduction_index/C_uniopen.html",
@@ -484,13 +484,13 @@ DEFAULT_WALLET = [
     {
         "card_id": "ctbc_linepay",
         "selected_network": "VISA",
-        "selected_tier": "御璽卡/晶緻卡",
+        "selected_tier": "御璽卡",
         "notes": "主力日常＋海外實體卡",
     },
     {
         "card_id": "ctbc_uniopen",
         "selected_network": "Mastercard",
-        "selected_tier": "鈦金卡/御璽卡",
+        "selected_tier": "鈦金卡",
         "notes": "7-11／統一集團＋海外高回饋卡",
     },
     {

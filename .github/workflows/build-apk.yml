@@ -45,28 +45,29 @@ jobs:
       - name: Prepare APK artifact
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/CardWise-TW-v2.0.0.apk
-          ls -lh dist/CardWise-TW-v2.0.0.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/CardWise-TW-v2.1.0.apk
+          ls -lh dist/CardWise-TW-v2.1.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: CardWise-TW-APK
-          path: dist/CardWise-TW-v2.0.0.apk
+          path: dist/CardWise-TW-v2.1.0.apk
 
       - name: Publish Direct Download Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: CardWise 台灣刷卡顧問 Android APK (v2.0.0)
+          name: CardWise 台灣刷卡顧問 Android APK (v2.1.0)
           body: |
-            ## CardWise 台灣刷卡顧問 v2.0.0 (Android APK)
+            ## CardWise 台灣刷卡顧問 v2.1.0 (Android APK)
+            - **新增同卡多卡種／多卡等支援**：同一張卡可同時加入多種卡組織（如 LINE Pay VISA／JCB／Mastercard）或不同卡等（如 uniopen 世界卡＋鈦金卡），並可於出門卡包獨立勾選與分開試算回饋！
             - 完整收錄全台 **33 家發卡銀行**（131 張信用卡、287 條 2026 優惠規則）
             - **100% 手機離線試算**：內建出門卡包（Carry Profiles）、點數換算與原始幣別保留
             - **每筆優惠附來源連結 + 銀行官方活動登錄直達按鈕**
             - 支援「手動更新」與遠端 `catalog_bundle.json` OTA 更新
 
             ### 安裝方式
-            點擊下方 Assets 中的 `CardWise-TW-v2.0.0.apk` 下載至 Android 手機安裝即可。
-          files: dist/CardWise-TW-v2.0.0.apk
+            點擊下方 Assets 中的 `CardWise-TW-v2.1.0.apk` 下載至 Android 手機安裝即可（可直接覆蓋升級 v2.0.0，保留原設定）。
+          files: dist/CardWise-TW-v2.1.0.apk
           make_latest: true

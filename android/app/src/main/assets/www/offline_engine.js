@@ -1,8 +1,7 @@
 /**
- * CardWise TW — Dual-Mode API Adapter & Standalone Offline Engine
- * - Automatically detects FastAPI backend (/api/health) when running in web server mode.
- * - Seamlessly falls back to 100% local offline engine (catalog_bundle.json + localStorage)
- *   when running inside the Android WebView APK without any backend server!
+ * CardWise TW — Dual-Mode API Adapter & Standalone Offline Engine (v2.1 Multi-Variant Support)
+ * - Supports owning multiple network/tier variants of the same card (e.g. uniopen 世界卡 + 鈦金卡, LINE Pay VISA + JCB + Mastercard).
+ * - Automatically detects FastAPI backend (/api/health) or runs 100% offline inside the Android APK.
  */
 
 const STORAGE_KEY = "cardwise_tw_offline_state_v2";
@@ -82,6 +81,12 @@ const PM_LABELS = {
 let runtimeMode = null; // "server" | "offline_apk"
 let store = null;
 
+export function makeWalletId(cardId, network, tier) {
+  const safeNet = String(network || "VISA").trim().replaceAll("/", "-").replaceAll("::", "-");
+  const safeTier = String(tier || "一般卡").trim().replaceAll("/", "-").replaceAll("::", "-");
+  return `${cardId}::${safeNet}::${safeTier}`;
+}
+
 function todayIso() {
   const d = new Date();
   const y = d.getFullYear();
@@ -139,6 +144,31 @@ function saveStore() {
   }
 }
 
+function migrateLegacyOfflineWallet(s) {
+  let changed = false;
+  const newWallet = {};
+  const cardToFirstWid = {};
+  for (const [k, w] of Object.entries(s.wallet || {})) {
+    const wid = w.wallet_id || makeWalletId(w.card_id || k, w.selected_network, w.selected_tier);
+    if (!w.wallet_id || k !== wid) changed = true;
+    newWallet[wid] = { ...w, wallet_id: wid, card_id: w.card_id || k };
+    if (!cardToFirstWid[newWallet[wid].card_id]) {
+      cardToFirstWid[newWallet[wid].card_id] = wid;
+    }
+  }
+  s.wallet = newWallet;
+  for (const prof of s.profiles || []) {
+    if (!Array.isArray(prof.wallet_ids)) {
+      const legacy = prof.card_ids || [];
+      prof.wallet_ids = legacy
+        .map((id) => (newWallet[id] ? id : cardToFirstWid[id]))
+        .filter(Boolean);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 async function ensureOfflineStore() {
   if (store) return store;
 
@@ -168,7 +198,9 @@ async function ensureOfflineStore() {
   if (!saved) {
     const walletMap = {};
     for (const w of defaultWallet) {
-      walletMap[w.card_id] = {
+      const wid = makeWalletId(w.card_id, w.selected_network, w.selected_tier);
+      walletMap[wid] = {
+        wallet_id: wid,
         card_id: w.card_id,
         selected_network: w.selected_network,
         selected_tier: w.selected_tier,
@@ -178,7 +210,7 @@ async function ensureOfflineStore() {
         added_at: now,
       };
     }
-    const ownedIds = Object.keys(walletMap);
+    const ownedWids = Object.keys(walletMap);
     store = {
       banks: baseBanks,
       cards: baseCards,
@@ -186,9 +218,9 @@ async function ensureOfflineStore() {
       promos: basePromos,
       wallet: walletMap,
       profiles: [
-        { id: "outing_now", name: "本次出門帶的卡", icon: "🎒", is_active: true, created_at: now, card_ids: ownedIds.slice(0, 5) },
-        { id: "japan_trip", name: "日本／海外旅遊卡包", icon: "✈️", is_active: false, created_at: now, card_ids: [] },
-        { id: "online_pay", name: "網購／行動支付卡包", icon: "📱", is_active: false, created_at: now, card_ids: [] },
+        { id: "outing_now", name: "本次出門帶的卡", icon: "🎒", is_active: true, created_at: now, wallet_ids: ownedWids.slice(0, 5) },
+        { id: "japan_trip", name: "日本／海外旅遊卡包", icon: "✈️", is_active: false, created_at: now, wallet_ids: [] },
+        { id: "online_pay", name: "網購／行動支付卡包", icon: "📱", is_active: false, created_at: now, wallet_ids: [] },
       ],
       sync_logs: [
         {
@@ -209,16 +241,22 @@ async function ensureOfflineStore() {
     return store;
   }
 
-  // Merge any newly bundled banks/cards/promos without touching user's wallet, profiles, or registered state
   store = saved;
+  migrateLegacyOfflineWallet(store);
+
   if (bundle) {
     const bankIds = new Set(store.banks.map((b) => b.id));
     for (const b of baseBanks) {
       if (!bankIds.has(b.id)) store.banks.push(b);
     }
-    const cardIds = new Set(store.cards.map((c) => c.id));
+    const baseCardMap = Object.fromEntries(baseCards.map((c) => [c.id, c]));
+    const existingCardIds = new Set(store.cards.map((c) => c.id));
+    store.cards = store.cards.map((c) => {
+      const fresh = baseCardMap[c.id];
+      return fresh ? { ...c, networks: fresh.networks, tiers: fresh.tiers } : c;
+    });
     for (const c of baseCards) {
-      if (!cardIds.has(c.id)) store.cards.push(c);
+      if (!existingCardIds.has(c.id)) store.cards.push(c);
     }
     const rateCodes = new Set(store.currency_rates.map((r) => r.currency_code));
     for (const r of baseRates) {
@@ -285,6 +323,15 @@ function calcPromoUnits(promo, amountTwd) {
   };
 }
 
+function getProfilesWithCounts() {
+  const validWids = new Set(Object.keys(store.wallet));
+  return store.profiles.map((p) => {
+    const wids = (p.wallet_ids || []).filter((wid) => validWids.has(wid));
+    const cids = [...new Set(wids.map((wid) => store.wallet[wid]?.card_id).filter(Boolean))];
+    return { ...p, wallet_ids: wids, card_ids: cids, card_count: wids.length };
+  });
+}
+
 function localRecommend(payload) {
   const { cards, ratesMap } = getEnrichedContext();
   const channel = payload.channel || "physical";
@@ -301,10 +348,16 @@ function localRecommend(payload) {
   const isOverseas = region === "overseas" || region === "japan_korea";
 
   const profiles = getProfilesWithCounts();
-  let activeProfile = payload.profile_id
+  const activeProfile = payload.profile_id
     ? profiles.find((p) => p.id === payload.profile_id)
     : profiles.find((p) => p.is_active) || profiles[0] || null;
-  const carrySet = new Set(activeProfile?.card_ids || []);
+  const carrySet = new Set(activeProfile?.wallet_ids || []);
+
+  const variantsByCard = {};
+  for (const w of Object.values(store.wallet)) {
+    if (!variantsByCard[w.card_id]) variantsByCard[w.card_id] = [];
+    variantsByCard[w.card_id].push(w);
+  }
 
   const promosByCard = {};
   for (const p of store.promos) {
@@ -316,227 +369,241 @@ function localRecommend(payload) {
   for (const card of cards) {
     if (payload.bank_id && payload.bank_id !== "all" && card.bank_id !== payload.bank_id) continue;
     const cid = card.id;
-    const walletItem = store.wallet[cid] || null;
-    const inWallet = Boolean(walletItem);
-    const inCarry = carrySet.has(cid);
+    const ownedVariants = variantsByCard[cid] || [];
 
-    if (scope === "carry" && !inCarry) continue;
-    if (scope === "wallet" && !inWallet) continue;
-    if (!scope && onlyMyWallet && !inWallet) continue;
+    let evalTargets = [];
+    if (scope === "carry") {
+      evalTargets = ownedVariants.filter((w) => carrySet.has(w.wallet_id));
+    } else if (scope === "wallet" || (!scope && onlyMyWallet)) {
+      evalTargets = ownedVariants;
+    } else {
+      evalTargets = ownedVariants.length > 0 ? ownedVariants : [null];
+    }
 
-    const userNetwork = walletItem?.selected_network || card.networks[0];
-    const userTier = walletItem?.selected_tier || card.tiers[0];
-    const bankRegUrl = card.bank_registration_url || card.official_url;
+    for (const walletItem of evalTargets) {
+      const inWallet = Boolean(walletItem);
+      const wid = walletItem ? walletItem.wallet_id : cid;
+      const inCarry = Boolean(walletItem && carrySet.has(walletItem.wallet_id));
+      const userNetwork = walletItem?.selected_network || card.networks[0];
+      const userTier = walletItem?.selected_tier || card.tiers[0];
+      const walletNotes = walletItem?.notes || "";
+      const bankRegUrl = card.bank_registration_url || card.official_url;
 
-    const baseCandidates = [];
-    const overrideCandidates = [];
-    const additiveCandidates = [];
-    const conditionalHints = [];
-    const expiredWarnings = [];
+      const baseCandidates = [];
+      const overrideCandidates = [];
+      const additiveCandidates = [];
+      const conditionalHints = [];
+      const expiredWarnings = [];
 
-    for (const p of promosByCard[cid] || []) {
-      if (p.is_active === false) continue;
-      const { status, days_left } = evaluatePromoStatus(p.valid_from, p.valid_to, refDateStr);
-      const chanOk = p.channel === "all" || p.channel === channel;
-      const regOk =
-        p.region === "all" ||
-        p.region === region ||
-        (p.region === "overseas" && region === "japan_korea");
+      for (const p of promosByCard[cid] || []) {
+        if (p.is_active === false) continue;
+        const { status, days_left } = evaluatePromoStatus(p.valid_from, p.valid_to, refDateStr);
+        const chanOk = p.channel === "all" || p.channel === channel;
+        const regOk =
+          p.region === "all" ||
+          p.region === region ||
+          (p.region === "overseas" && region === "japan_korea");
 
-      const q = merchantQuery.toLowerCase();
-      let merchOk = false;
-      const kws = p.merchant_keywords || [];
-      const cats = p.merchant_categories || ["all"];
-      if (kws.length > 0) {
-        if (q && kws.some((kw) => q.includes(kw.toLowerCase()) || kw.toLowerCase().includes(q))) {
-          merchOk = true;
-        } else if (!q && ["gas", "delivery", "telecom"].includes(merchantCategory) && cats.includes(merchantCategory)) {
-          merchOk = true;
+        const q = merchantQuery.toLowerCase();
+        let merchOk = false;
+        const kws = p.merchant_keywords || [];
+        const cats = p.merchant_categories || ["all"];
+        if (kws.length > 0) {
+          if (q && kws.some((kw) => q.includes(kw.toLowerCase()) || kw.toLowerCase().includes(q))) {
+            merchOk = true;
+          } else if (!q && ["gas", "delivery", "telecom"].includes(merchantCategory) && cats.includes(merchantCategory)) {
+            merchOk = true;
+          }
+        } else {
+          merchOk = cats.includes("all") || cats.includes(merchantCategory);
         }
-      } else {
-        merchOk = cats.includes("all") || cats.includes(merchantCategory);
-      }
 
-      if (status === "expired") {
-        if (chanOk && regOk && merchOk && p.promo_type !== "base") {
-          expiredWarnings.push(`「${p.title}」已於 ${p.valid_to} 到期，建議更新最新公告`);
+        if (status === "expired") {
+          if (chanOk && regOk && merchOk && p.promo_type !== "base") {
+            expiredWarnings.push(`「${p.title}」已於 ${p.valid_to} 到期，建議更新最新公告`);
+          }
+          continue;
         }
-        continue;
-      }
-      if (status === "upcoming" || !chanOk || !regOk || !merchOk) continue;
+        if (status === "upcoming" || !chanOk || !regOk || !merchOk) continue;
 
-      const blockers = [];
-      if (p.network_restriction && p.network_restriction !== userNetwork) {
-        blockers.push(`限 ${p.network_restriction} 卡別（你目前設定為 ${userNetwork}）`);
-      }
-      const pms = p.payment_methods || ["all"];
-      if (!pms.includes("all") && !pms.includes(paymentMethod)) {
-        const needPm = pms.map((m) => PM_LABELS[m] || m).join(" / ");
-        blockers.push(`需改用「${needPm}」付款`);
-      }
-      if (p.min_spend && amountTwd < p.min_spend) {
-        const diff = Math.round(p.min_spend - amountTwd);
-        blockers.push(`單筆需滿 NT$${Number(p.min_spend).toLocaleString()}（尚差 NT$${diff.toLocaleString()}）`);
-      }
-      if (p.requires_registration && !includeReg && !p.user_registered) {
-        blockers.push(`需預先登錄（${p.registration_info || "請至官網登錄"}）`);
+        const blockers = [];
+        if (p.network_restriction && p.network_restriction !== userNetwork) {
+          blockers.push(`限 ${p.network_restriction} 卡別（此卡為 ${userNetwork}）`);
+        }
+        if (p.tier_restriction && !String(userTier).includes(p.tier_restriction)) {
+          blockers.push(`限 ${p.tier_restriction} 等級（此卡為 ${userTier}）`);
+        }
+        const pms = p.payment_methods || ["all"];
+        if (!pms.includes("all") && !pms.includes(paymentMethod)) {
+          const needPm = pms.map((m) => PM_LABELS[m] || m).join(" / ");
+          blockers.push(`需改用「${needPm}」付款`);
+        }
+        if (p.min_spend && amountTwd < p.min_spend) {
+          const diff = Math.round(p.min_spend - amountTwd);
+          blockers.push(`單筆需滿 NT$${Number(p.min_spend).toLocaleString()}（尚差 NT$${diff.toLocaleString()}）`);
+        }
+        if (p.requires_registration && !includeReg && !p.user_registered) {
+          blockers.push(`需預先登錄（${p.registration_info || "請至官網登錄"}）`);
+        }
+
+        const cinfo = ratesMap[p.reward_currency] || {
+          display_name: p.reward_currency,
+          unit_label: "點",
+          twd_per_unit: 1.0,
+        };
+        const sinfo = buildSourceInfo(p.source_url, p.source_type, p.last_synced_at);
+
+        if (blockers.length > 0) {
+          conditionalHints.push({
+            promo_id: p.id,
+            title: p.title,
+            rate_label: formatRateLabel(p, cinfo),
+            reasons: blockers,
+            valid_to: p.valid_to,
+            requires_registration: Boolean(p.requires_registration),
+            registration_url: p.registration_url || bankRegUrl,
+            ...sinfo,
+          });
+          continue;
+        }
+
+        const calc = calcPromoUnits(p, amountTwd);
+        const twdValue = Math.round(calc.earned_units * Number(cinfo.twd_per_unit) * 100) / 100;
+        const evaluated = {
+          promo: p,
+          status,
+          days_left,
+          ...calc,
+          twd_value: twdValue,
+          currency_info: cinfo,
+        };
+        if (p.stacking_mode === "base") baseCandidates.push(evaluated);
+        else if (p.stacking_mode === "override_base") overrideCandidates.push(evaluated);
+        else additiveCandidates.push(evaluated);
       }
 
-      const cinfo = ratesMap[p.reward_currency] || {
-        display_name: p.reward_currency,
-        unit_label: "點",
-        twd_per_unit: 1.0,
-      };
-      const sinfo = buildSourceInfo(p.source_url, p.source_type, p.last_synced_at);
+      const applied = [];
+      const bestBase = baseCandidates.sort((a, b) => b.twd_value - a.twd_value)[0] || null;
+      const bestOverride = overrideCandidates.sort((a, b) => b.twd_value - a.twd_value)[0] || null;
+      if (bestOverride && (!bestBase || bestOverride.twd_value >= bestBase.twd_value)) {
+        applied.push(bestOverride);
+      } else if (bestBase) {
+        applied.push(bestBase);
+      }
+      for (const item of additiveCandidates) applied.push(item);
 
-      if (blockers.length > 0) {
-        conditionalHints.push({
+      const origMap = {};
+      let grossTwd = 0;
+      let waivesOverseasFee = false;
+      const breakdown = [];
+      const warnings = [...expiredWarnings];
+
+      for (const item of applied) {
+        const p = item.promo;
+        const cinfo = item.currency_info;
+        const ccode = p.reward_currency;
+        if (p.waives_overseas_fee) waivesOverseasFee = true;
+        if (!origMap[ccode]) {
+          origMap[ccode] = {
+            currency_code: ccode,
+            display_name: cinfo.display_name,
+            unit_label: cinfo.unit_label,
+            twd_per_unit: Number(cinfo.twd_per_unit),
+            amount: 0,
+            twd_equivalent: 0,
+          };
+        }
+        origMap[ccode].amount = Math.round((origMap[ccode].amount + item.earned_units) * 100) / 100;
+        origMap[ccode].twd_equivalent = Math.round((origMap[ccode].twd_equivalent + item.twd_value) * 100) / 100;
+        grossTwd += item.twd_value;
+
+        const alerts = [];
+        if (p.requires_registration) {
+          if (p.user_registered) {
+            alerts.push("已標記完成登錄");
+          } else {
+            const msg = p.registration_info ? `需預先登錄：${p.registration_info}` : "需預先登錄活動";
+            alerts.push(msg);
+            warnings.push(msg);
+          }
+        }
+        if (item.hit_cap) {
+          const periodLabel = p.cap_period === "per_tx" ? "每筆" : p.cap_period === "quarterly" ? "每季" : "每月";
+          let capMsg = `已達${periodLabel}回饋上限 ${p.cap_original_units} ${cinfo.unit_label}`;
+          if (item.ceiling_twd) capMsg += `（最佳刷卡上限約 NT$${item.ceiling_twd.toLocaleString()}）`;
+          alerts.push(capMsg);
+          warnings.push(capMsg);
+        }
+        if (item.status === "expiring_soon") {
+          const expMsg = `活動倒數 ${item.days_left} 天到期（至 ${p.valid_to}）`;
+          alerts.push(expMsg);
+          warnings.push(expMsg);
+        }
+
+        const sinfo = buildSourceInfo(p.source_url, p.source_type, p.last_synced_at);
+        breakdown.push({
           promo_id: p.id,
           title: p.title,
+          promo_type: p.promo_type,
           rate_label: formatRateLabel(p, cinfo),
-          reasons: blockers,
-          valid_to: p.valid_to,
-          requires_registration: Boolean(p.requires_registration),
-          registration_url: p.registration_url || bankRegUrl,
-          ...sinfo,
-        });
-        continue;
-      }
-
-      const calc = calcPromoUnits(p, amountTwd);
-      const twdValue = Math.round(calc.earned_units * Number(cinfo.twd_per_unit) * 100) / 100;
-      const evaluated = {
-        promo: p,
-        status,
-        days_left,
-        ...calc,
-        twd_value: twdValue,
-        currency_info: cinfo,
-      };
-      if (p.stacking_mode === "base") baseCandidates.push(evaluated);
-      else if (p.stacking_mode === "override_base") overrideCandidates.push(evaluated);
-      else additiveCandidates.push(evaluated);
-    }
-
-    const applied = [];
-    const bestBase = baseCandidates.sort((a, b) => b.twd_value - a.twd_value)[0] || null;
-    const bestOverride = overrideCandidates.sort((a, b) => b.twd_value - a.twd_value)[0] || null;
-    if (bestOverride && (!bestBase || bestOverride.twd_value >= bestBase.twd_value)) {
-      applied.push(bestOverride);
-    } else if (bestBase) {
-      applied.push(bestBase);
-    }
-    for (const item of additiveCandidates) applied.push(item);
-
-    const origMap = {};
-    let grossTwd = 0;
-    let waivesOverseasFee = false;
-    const breakdown = [];
-    const warnings = [...expiredWarnings];
-
-    for (const item of applied) {
-      const p = item.promo;
-      const cinfo = item.currency_info;
-      const ccode = p.reward_currency;
-      if (p.waives_overseas_fee) waivesOverseasFee = true;
-      if (!origMap[ccode]) {
-        origMap[ccode] = {
+          earned_units: item.earned_units,
           currency_code: ccode,
-          display_name: cinfo.display_name,
+          currency_name: cinfo.display_name,
           unit_label: cinfo.unit_label,
           twd_per_unit: Number(cinfo.twd_per_unit),
-          amount: 0,
-          twd_equivalent: 0,
-        };
-      }
-      origMap[ccode].amount = Math.round((origMap[ccode].amount + item.earned_units) * 100) / 100;
-      origMap[ccode].twd_equivalent = Math.round((origMap[ccode].twd_equivalent + item.twd_value) * 100) / 100;
-      grossTwd += item.twd_value;
-
-      const alerts = [];
-      if (p.requires_registration) {
-        if (p.user_registered) {
-          alerts.push("已標記完成登錄");
-        } else {
-          const msg = p.registration_info ? `需預先登錄：${p.registration_info}` : "需預先登錄活動";
-          alerts.push(msg);
-          warnings.push(msg);
-        }
-      }
-      if (item.hit_cap) {
-        const periodLabel = p.cap_period === "per_tx" ? "每筆" : p.cap_period === "quarterly" ? "每季" : "每月";
-        let capMsg = `已達${periodLabel}回饋上限 ${p.cap_original_units} ${cinfo.unit_label}`;
-        if (item.ceiling_twd) capMsg += `（最佳刷卡上限約 NT$${item.ceiling_twd.toLocaleString()}）`;
-        alerts.push(capMsg);
-        warnings.push(capMsg);
-      }
-      if (item.status === "expiring_soon") {
-        const expMsg = `活動倒數 ${item.days_left} 天到期（至 ${p.valid_to}）`;
-        alerts.push(expMsg);
-        warnings.push(expMsg);
+          twd_equivalent: item.twd_value,
+          requires_registration: Boolean(p.requires_registration),
+          user_registered: Boolean(p.user_registered),
+          registration_info: p.registration_info || "",
+          registration_url: p.registration_url || bankRegUrl,
+          valid_to: p.valid_to,
+          days_left: item.days_left,
+          status: item.status,
+          hit_cap: item.hit_cap,
+          ceiling_twd: item.ceiling_twd,
+          exclusions: p.exclusions || "",
+          alerts,
+          ...sinfo,
+        });
       }
 
-      const sinfo = buildSourceInfo(p.source_url, p.source_type, p.last_synced_at);
-      breakdown.push({
-        promo_id: p.id,
-        title: p.title,
-        promo_type: p.promo_type,
-        rate_label: formatRateLabel(p, cinfo),
-        earned_units: item.earned_units,
-        currency_code: ccode,
-        currency_name: cinfo.display_name,
-        unit_label: cinfo.unit_label,
-        twd_per_unit: Number(cinfo.twd_per_unit),
-        twd_equivalent: item.twd_value,
-        requires_registration: Boolean(p.requires_registration),
-        user_registered: Boolean(p.user_registered),
-        registration_info: p.registration_info || "",
-        registration_url: p.registration_url || bankRegUrl,
-        valid_to: p.valid_to,
-        days_left: item.days_left,
-        status: item.status,
-        hit_cap: item.hit_cap,
-        ceiling_twd: item.ceiling_twd,
-        exclusions: p.exclusions || "",
-        alerts,
-        ...sinfo,
+      const overseasFeeTwd = isOverseas && deductFee && !waivesOverseasFee ? Math.round(amountTwd * 0.015 * 100) / 100 : 0;
+      const netTwd = Math.round((grossTwd - overseasFeeTwd) * 100) / 100;
+      const grossRatePct = Math.round((grossTwd / amountTwd) * 10000) / 100;
+      const netRatePct = Math.round((netTwd / amountTwd) * 10000) / 100;
+
+      results.push({
+        wallet_id: wid,
+        card_id: cid,
+        bank_id: card.bank_id,
+        bank_short_name: card.bank_short_name,
+        bank_accent_color: card.bank_accent_color,
+        bank_registration_url: bankRegUrl,
+        card_name: card.name,
+        category: card.category,
+        accent_color: card.accent_color,
+        in_wallet: inWallet,
+        in_carry: inCarry,
+        selected_network: userNetwork,
+        selected_tier: userTier,
+        wallet_notes: walletNotes,
+        primary_currency: card.primary_currency,
+        original_rewards: Object.values(origMap),
+        gross_twd: Math.round(grossTwd * 100) / 100,
+        gross_rate_pct: grossRatePct,
+        overseas_fee_twd: overseasFeeTwd,
+        waives_overseas_fee: waivesOverseasFee,
+        net_twd: netTwd,
+        net_rate_pct: netRatePct,
+        requires_any_registration: breakdown.some((b) => b.requires_registration && !b.user_registered),
+        has_expiring_soon: breakdown.some((b) => b.status === "expiring_soon"),
+        has_cap_hit: breakdown.some((b) => b.hit_cap),
+        breakdown,
+        warnings: [...new Set(warnings)],
+        conditional_hints: conditionalHints.slice(0, 3),
+        official_url: card.official_url,
       });
     }
-
-    const overseasFeeTwd = isOverseas && deductFee && !waivesOverseasFee ? Math.round(amountTwd * 0.015 * 100) / 100 : 0;
-    const netTwd = Math.round((grossTwd - overseasFeeTwd) * 100) / 100;
-    const grossRatePct = Math.round((grossTwd / amountTwd) * 10000) / 100;
-    const netRatePct = Math.round((netTwd / amountTwd) * 10000) / 100;
-
-    results.push({
-      card_id: cid,
-      bank_id: card.bank_id,
-      bank_short_name: card.bank_short_name,
-      bank_accent_color: card.bank_accent_color,
-      bank_registration_url: bankRegUrl,
-      card_name: card.name,
-      category: card.category,
-      accent_color: card.accent_color,
-      in_wallet: inWallet,
-      in_carry: inCarry,
-      selected_network: userNetwork,
-      selected_tier: userTier,
-      primary_currency: card.primary_currency,
-      original_rewards: Object.values(origMap),
-      gross_twd: Math.round(grossTwd * 100) / 100,
-      gross_rate_pct: grossRatePct,
-      overseas_fee_twd: overseasFeeTwd,
-      waives_overseas_fee: waivesOverseasFee,
-      net_twd: netTwd,
-      net_rate_pct: netRatePct,
-      requires_any_registration: breakdown.some((b) => b.requires_registration && !b.user_registered),
-      has_expiring_soon: breakdown.some((b) => b.status === "expiring_soon"),
-      has_cap_hit: breakdown.some((b) => b.hit_cap),
-      breakdown,
-      warnings: [...new Set(warnings)],
-      conditional_hints: conditionalHints.slice(0, 3),
-      official_url: card.official_url,
-    });
   }
 
   results.sort((a, b) => {
@@ -554,14 +621,6 @@ function localRecommend(payload) {
     recommendations: results,
     active_profile: activeProfile,
   };
-}
-
-function getProfilesWithCounts() {
-  const ownedSet = new Set(Object.keys(store.wallet));
-  return store.profiles.map((p) => {
-    const validIds = (p.card_ids || []).filter((cid) => ownedSet.has(cid));
-    return { ...p, card_ids: validIds, card_count: validIds.length };
-  });
 }
 
 function parsePromoDeterministicJs(text, cardId, defaultCurrency, sourceUrl, bankRegUrl) {
@@ -672,14 +731,16 @@ async function handleOfflineApi(path, options = {}) {
   }
 
   if (pathname === "/api/banks") {
-    const ownedSet = new Set(Object.keys(store.wallet));
+    const walletValues = Object.values(store.wallet);
+    const cardBankMap = Object.fromEntries(store.cards.map((c) => [c.id, c.bank_id]));
     return store.banks
       .map((b) => {
         const bCards = store.cards.filter((c) => c.bank_id === b.id);
+        const ownedCount = walletValues.filter((w) => cardBankMap[w.card_id] === b.id).length;
         return {
           ...b,
           card_count: bCards.length,
-          owned_count: bCards.filter((c) => ownedSet.has(c.id)).length,
+          owned_count: ownedCount,
         };
       })
       .sort((a, b) => b.owned_count - a.owned_count || b.card_count - a.card_count || a.id.localeCompare(b.id));
@@ -687,18 +748,25 @@ async function handleOfflineApi(path, options = {}) {
 
   if (pathname === "/api/cards") {
     const bankId = urlObj.searchParams.get("bank_id");
+    const variantsByCard = {};
+    for (const w of Object.values(store.wallet)) {
+      if (!variantsByCard[w.card_id]) variantsByCard[w.card_id] = [];
+      variantsByCard[w.card_id].push(w);
+    }
     return cards
       .filter((c) => !bankId || bankId === "all" || c.bank_id === bankId)
       .map((c) => {
-        const w = store.wallet[c.id] || null;
+        const variants = variantsByCard[c.id] || [];
         const plist = store.promos.filter((p) => p.card_id === c.id && p.is_active !== false);
         const cinfo = ratesMap[c.primary_currency] || { display_name: c.primary_currency, twd_per_unit: 1 };
         return {
           ...c,
           primary_currency_name: cinfo.display_name,
           primary_currency_rate: cinfo.twd_per_unit,
-          in_wallet: Boolean(w),
-          wallet: w,
+          in_wallet: variants.length > 0,
+          wallet_count: variants.length,
+          wallet_variants: variants,
+          wallet: variants[0] || null,
           promo_count: plist.length,
           expiring_promo_count: plist.filter((p) => evaluatePromoStatus(p.valid_from, p.valid_to).status === "expiring_soon").length,
           registration_promo_count: plist.filter((p) => p.requires_registration).length,
@@ -706,28 +774,70 @@ async function handleOfflineApi(path, options = {}) {
       });
   }
 
+  if (pathname === "/api/wallet" && method === "GET") {
+    const cardMap = Object.fromEntries(cards.map((c) => [c.id, c]));
+    return Object.values(store.wallet)
+      .filter((w) => cardMap[w.card_id])
+      .map((w) => {
+        const c = cardMap[w.card_id];
+        const cinfo = ratesMap[c.primary_currency] || { display_name: c.primary_currency };
+        return { ...w, card: c, primary_currency_name: cinfo.display_name };
+      })
+      .sort((a, b) => a.card.sort_order - b.card.sort_order || a.selected_network.localeCompare(b.selected_network));
+  }
+
   if (pathname === "/api/wallet" && method === "POST") {
-    store.wallet[body.card_id] = {
-      card_id: body.card_id,
-      selected_network: body.selected_network,
-      selected_tier: body.selected_tier,
-      is_active: 1,
-      monthly_spent_twd: Number(body.monthly_spent_twd || 0),
-      notes: body.notes || "",
-      added_at: nowIso(),
-    };
+    const newWid = makeWalletId(body.card_id, body.selected_network, body.selected_tier);
+    const oldWid = body.old_wallet_id;
+    if (oldWid && oldWid !== newWid) {
+      if (store.wallet[newWid]) {
+        throw new Error(`您已持有「${body.selected_network} · ${body.selected_tier}」，請選擇其他卡種或卡等`);
+      }
+      const prev = store.wallet[oldWid];
+      delete store.wallet[oldWid];
+      store.wallet[newWid] = {
+        wallet_id: newWid,
+        card_id: body.card_id,
+        selected_network: body.selected_network,
+        selected_tier: body.selected_tier,
+        is_active: 1,
+        monthly_spent_twd: Number(body.monthly_spent_twd || prev?.monthly_spent_twd || 0),
+        notes: body.notes ?? prev?.notes ?? "",
+        added_at: prev?.added_at || nowIso(),
+      };
+      for (const prof of store.profiles) {
+        prof.wallet_ids = (prof.wallet_ids || []).map((id) => (id === oldWid ? newWid : id));
+      }
+    } else {
+      store.wallet[newWid] = {
+        wallet_id: newWid,
+        card_id: body.card_id,
+        selected_network: body.selected_network,
+        selected_tier: body.selected_tier,
+        is_active: 1,
+        monthly_spent_twd: Number(body.monthly_spent_twd || 0),
+        notes: body.notes || "",
+        added_at: store.wallet[newWid]?.added_at || nowIso(),
+      };
+    }
     saveStore();
-    return { ok: true, card_id: body.card_id };
+    return { ok: true, wallet_id: newWid, card_id: body.card_id };
   }
 
   if (pathname.startsWith("/api/wallet/") && method === "DELETE") {
-    const cid = decodeURIComponent(pathname.replace("/api/wallet/", ""));
-    delete store.wallet[cid];
+    const wid = decodeURIComponent(pathname.replace("/api/wallet/", ""));
+    if (store.wallet[wid]) {
+      delete store.wallet[wid];
+    } else {
+      for (const [k, v] of Object.entries(store.wallet)) {
+        if (v.card_id === wid) delete store.wallet[k];
+      }
+    }
     for (const prof of store.profiles) {
-      prof.card_ids = (prof.card_ids || []).filter((id) => id !== cid);
+      prof.wallet_ids = (prof.wallet_ids || []).filter((id) => store.wallet[id]);
     }
     saveStore();
-    return { ok: true, card_id: cid };
+    return { ok: true, wallet_id: wid };
   }
 
   if (pathname === "/api/profiles" && method === "GET") {
@@ -740,13 +850,14 @@ async function handleOfflineApi(path, options = {}) {
       store.profiles.forEach((p) => (p.is_active = false));
     }
     const ownedSet = new Set(Object.keys(store.wallet));
+    const targets = body.wallet_ids || body.card_ids || [];
     store.profiles.push({
       id: pid,
       name: String(body.name || "新卡包").trim(),
       icon: body.icon || "🎒",
       is_active: body.set_active !== false,
       created_at: nowIso(),
-      card_ids: (body.card_ids || []).filter((id) => ownedSet.has(id)),
+      wallet_ids: targets.filter((id) => ownedSet.has(id)),
     });
     saveStore();
     return { ok: true, id: pid, profiles: getProfilesWithCounts() };
@@ -756,13 +867,18 @@ async function handleOfflineApi(path, options = {}) {
     const pid = decodeURIComponent(pathname.split("/")[3]);
     const prof = store.profiles.find((p) => p.id === pid);
     if (!prof) throw new Error("找不到出門卡包");
-    if (!store.wallet[body.card_id]) throw new Error("請先加入「我擁有的卡」");
-    const idx = prof.card_ids.indexOf(body.card_id);
+    let wid = body.wallet_id;
+    if (!wid && body.card_id) {
+      wid = Object.values(store.wallet).find((w) => w.card_id === body.card_id)?.wallet_id;
+    }
+    if (!wid || !store.wallet[wid]) throw new Error("請先加入「我擁有的卡」");
+    prof.wallet_ids = prof.wallet_ids || [];
+    const idx = prof.wallet_ids.indexOf(wid);
     let included = false;
     if (idx >= 0) {
-      prof.card_ids.splice(idx, 1);
+      prof.wallet_ids.splice(idx, 1);
     } else {
-      prof.card_ids.push(body.card_id);
+      prof.wallet_ids.push(wid);
       included = true;
     }
     saveStore();
@@ -778,9 +894,10 @@ async function handleOfflineApi(path, options = {}) {
     if (body.is_active === true) {
       store.profiles.forEach((p) => (p.is_active = p.id === pid));
     }
-    if (Array.isArray(body.card_ids)) {
+    const targetIds = body.wallet_ids !== undefined ? body.wallet_ids : body.card_ids;
+    if (Array.isArray(targetIds)) {
       const ownedSet = new Set(Object.keys(store.wallet));
-      prof.card_ids = body.card_ids.filter((id) => ownedSet.has(id));
+      prof.wallet_ids = targetIds.filter((id) => ownedSet.has(id));
     }
     saveStore();
     return { ok: true, profiles: getProfilesWithCounts() };
@@ -819,6 +936,7 @@ async function handleOfflineApi(path, options = {}) {
 
   if (pathname === "/api/promos" && method === "GET") {
     const cardMap = Object.fromEntries(cards.map((c) => [c.id, c]));
+    const ownedCardIds = new Set(Object.values(store.wallet).map((w) => w.card_id));
     return store.promos
       .filter((p) => p.is_active !== false)
       .map((p) => {
@@ -836,7 +954,7 @@ async function handleOfflineApi(path, options = {}) {
           bank_accent_color: card?.bank_accent_color || "#097267",
           card_name: card?.name || p.card_id,
           card_accent: card?.accent_color || "#097267",
-          in_wallet: Boolean(store.wallet[p.card_id]),
+          in_wallet: ownedCardIds.has(p.card_id),
           currency_name: cinfo.display_name,
           unit_label: cinfo.unit_label,
           twd_per_unit: cinfo.twd_per_unit,
@@ -909,7 +1027,7 @@ async function handleOfflineApi(path, options = {}) {
       }
     }
     store.last_synced_at = now;
-    const msg = `已完成本機離線資料庫核對（全台 ${store.banks.length} 家銀行、${store.cards.length} 張卡、${store.promos.length} 條優惠）。如需從雲端抓取最新優惠，請輸入遠端 JSON 網址或使用「解析新優惠」。`;
+    const msg = `已完成本機離線資料庫核對（全台 ${store.banks.length} 家銀行、${store.cards.length} 張卡、${store.promos.length} 條優惠）。如需從雲端抓取最新優惠，請輸入遠端 JSON 網址或使用「解析條文」。`;
     store.sync_logs.unshift({ id: Date.now(), card_id: null, card_name: null, status: "success", mode: "offline_verified", url_fetched: "", rules_extracted: 0, message: msg, created_at: now });
     saveStore();
     return { ok: true, status: "success", mode: "offline_verified", message: msg };
@@ -919,7 +1037,7 @@ async function handleOfflineApi(path, options = {}) {
     const cid = decodeURIComponent(pathname.split("/")[3]);
     const card = cards.find((c) => c.id === cid);
     const cnt = store.promos.filter((p) => p.card_id === cid && p.is_active !== false).length;
-    const msg = `本機離線模式目前維持 ${card?.name || cid} 的 ${cnt} 條已驗證規則；你可以點「+ 解析新優惠」貼上官網最新公告即時新增！`;
+    const msg = `本機離線模式目前維持 ${card?.name || cid} 的 ${cnt} 條已驗證規則；你可以點「+ 解析條文」貼上官網最新公告即時新增！`;
     store.sync_logs.unshift({ id: Date.now(), card_id: cid, card_name: card?.name || cid, status: "fallback", mode: "offline_cache", url_fetched: card?.official_url || "", rules_extracted: 0, message: msg, created_at: nowIso() });
     saveStore();
     return { ok: false, status: "fallback", mode: "offline_cache", message: msg };
@@ -967,7 +1085,7 @@ async function handleOfflineApi(path, options = {}) {
   if (pathname === "/api/backup/export") {
     return {
       exported_at: nowIso(),
-      version: "2.0",
+      version: "2.1",
       wallet: Object.values(store.wallet),
       profiles: getProfilesWithCounts(),
       currency_rates: store.currency_rates,
@@ -978,10 +1096,14 @@ async function handleOfflineApi(path, options = {}) {
   if (pathname === "/api/backup/import" && method === "POST") {
     if (Array.isArray(body.wallet)) {
       store.wallet = {};
-      for (const w of body.wallet) store.wallet[w.card_id] = w;
+      for (const w of body.wallet) {
+        const wid = w.wallet_id || makeWalletId(w.card_id, w.selected_network, w.selected_tier);
+        store.wallet[wid] = { ...w, wallet_id: wid };
+      }
     }
     if (Array.isArray(body.profiles) && body.profiles.length > 0) {
       store.profiles = body.profiles;
+      migrateLegacyOfflineWallet(store);
     }
     if (Array.isArray(body.currency_rates)) {
       const m = Object.fromEntries(body.currency_rates.map((r) => [r.currency_code, r.twd_per_unit]));

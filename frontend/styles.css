@@ -1788,3 +1788,80 @@ body {
   padding: 1px 4px;
   border-radius: 4px;
 }
+
+/* ========== V2.1 Multi-Variant Owned Cards (同卡多卡種／多卡等) ========== */
+
+.variants-list {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.variant-row {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr auto;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 8px;
+}
+
+.variant-row select {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 6px;
+  min-width: 0;
+}
+
+.variant-remove-btn {
+  border: none;
+  background: var(--coral-soft);
+  color: var(--coral);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.variant-add-btn {
+  width: 100%;
+  border: 1px dashed var(--jade);
+  background: var(--jade-soft);
+  color: var(--jade-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.14s;
+}
+
+.variant-add-btn:hover {
+  background: hsl(172, 48%, 88%);
+}
+
+.variant-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--jade-soft);
+  color: var(--jade-text);
+  margin-right: 4px;
+}

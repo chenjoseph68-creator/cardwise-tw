@@ -44,6 +44,7 @@ const state = {
   health: null,
   banks: [],
   cards: [],
+  walletItems: [], // Every owned card variant (wallet_id, card_id, selected_network, selected_tier, card)
   profiles: [],
   rates: [],
   promos: [],
@@ -106,14 +107,30 @@ function getActiveProfile() {
   return state.profiles.find((p) => p.is_active) || state.profiles[0] || null;
 }
 
+function pickNextUnownedCombo(card) {
+  const owned = new Set(
+    (card.wallet_variants || []).map((v) => `${v.selected_network}::${v.selected_tier}`)
+  );
+  // First try cycling through different networks with matching/default tier, then different tiers
+  for (const net of card.networks) {
+    for (const tier of card.tiers) {
+      if (!owned.has(`${net}::${tier}`)) {
+        return { network: net, tier };
+      }
+    }
+  }
+  return null;
+}
+
 // ---------- Data Loading ----------
 
 async function refreshAll() {
   await detectRuntimeMode();
-  const [health, banks, cards, profiles, rates, promos, logs] = await Promise.all([
+  const [health, banks, cards, walletItems, profiles, rates, promos, logs] = await Promise.all([
     api("/api/health"),
     api("/api/banks"),
     api("/api/cards"),
+    api("/api/wallet"),
     api("/api/profiles"),
     api("/api/currency-rates"),
     api("/api/promos"),
@@ -122,6 +139,7 @@ async function refreshAll() {
   state.health = health;
   state.banks = banks;
   state.cards = cards;
+  state.walletItems = walletItems;
   state.profiles = profiles;
   state.rates = rates;
   state.promos = promos;
@@ -145,17 +163,17 @@ async function refreshAll() {
 }
 
 function updateHeader() {
-  const owned = state.cards.filter((c) => c.in_wallet).length;
+  const owned = state.walletItems.length;
   const activeProf = getActiveProfile();
   const carryCnt = activeProf?.card_count ?? 0;
   const bankCnt = state.banks.length || 33;
-  $("#header-subtitle").textContent = `全台 ${bankCnt} 行 · 持有 ${owned} 張 · 出門帶 ${carryCnt} 張`;
+  $("#header-subtitle").textContent = `${bankCnt} 行 · 持有 ${owned} 張 · 帶 ${carryCnt} 張`;
   const mode = getRuntimeMode();
   $("#offline-badge-text").textContent = mode === "offline_apk" ? "手機離線版" : "離線就緒";
 }
 
 function renderScopeAndProfiles() {
-  const ownedCnt = state.cards.filter((c) => c.in_wallet).length;
+  const ownedCnt = state.walletItems.length;
   const activeProf = getActiveProfile();
   const carryCnt = activeProf?.card_count ?? 0;
   const bankCnt = state.banks.length || 33;
@@ -187,7 +205,6 @@ function renderBankControls() {
   const totalCards = state.cards.length;
   const bankMap = Object.fromEntries(state.banks.map((b) => [b.id, b]));
 
-  // Tab 2: Bank Dropdown (all 33 banks)
   const walletSel = $("#select-wallet-bank");
   walletSel.innerHTML = [
     `<option value="all">全部全台 ${state.banks.length} 家發卡銀行（共 ${totalCards} 張卡）</option>`,
@@ -198,7 +215,6 @@ function renderBankControls() {
   ].join("");
   walletSel.value = state.walletFilterBank;
 
-  // Registration page shortcut when a bank is selected
   const regLink = $("#link-bank-reg-page");
   if (state.walletFilterBank !== "all" && bankMap[state.walletFilterBank]?.registration_url) {
     regLink.href = bankMap[state.walletFilterBank].registration_url;
@@ -207,7 +223,6 @@ function renderBankControls() {
     regLink.classList.add("hidden");
   }
 
-  // Tab 2: Popular Bank Quick Pills
   const quickBanks = [
     ...state.banks.filter((b) => b.owned_count > 0),
     ...POPULAR_BANK_IDS.map((id) => bankMap[id]).filter(Boolean),
@@ -228,7 +243,6 @@ function renderBankControls() {
     ),
   ].join("");
 
-  // Tab 3: Promo Bank Dropdown
   const promoSel = $("#select-promo-bank");
   promoSel.innerHTML = [
     `<option value="all">全部全台 ${state.banks.length} 家銀行優惠</option>`,
@@ -330,7 +344,8 @@ function renderRecommendations(items) {
   container.innerHTML = items
     .map((item, idx) => {
       const rank = idx + 1;
-      const isExpanded = state.expandedCards.has(item.card_id);
+      const expandKey = item.wallet_id || item.card_id;
+      const isExpanded = state.expandedCards.has(expandKey);
 
       const origDisplay =
         item.original_rewards.length > 0
@@ -468,7 +483,7 @@ function renderRecommendations(items) {
           ${
             rank === 1
               ? `<div class="rec-top-ribbon">
-                  <span>★ 本筆消費最推薦（${escHtml(item.bank_short_name)}）</span>
+                  <span>★ 本筆消費最推薦（${escHtml(item.bank_short_name)} · ${escHtml(item.selected_network)} ${escHtml(item.selected_tier)}）</span>
                   <span>實拿等值 NT$${fmtNum(item.net_twd)}</span>
                 </div>`
               : ""
@@ -482,7 +497,9 @@ function renderRecommendations(items) {
                   <h3 class="rec-card-name">
                     <span class="bank-pill" style="background:${escHtml(item.bank_accent_color || item.accent_color)}">${escHtml(item.bank_short_name)}</span>${escHtml(item.card_name)}
                   </h3>
-                  <p class="rec-card-sub">${escHtml(item.selected_network)} · ${escHtml(item.selected_tier)} · ${escHtml(item.category)}</p>
+                  <p class="rec-card-sub">
+                    <span class="variant-badge">${escHtml(item.selected_network)} · ${escHtml(item.selected_tier)}</span>${escHtml(item.category)}
+                  </p>
                 </div>
               </div>
               <div class="net-rate-badge">
@@ -514,7 +531,7 @@ function renderRecommendations(items) {
             ${sourcePreviewHtml}
           </div>
 
-          <button type="button" class="rec-expand-btn" data-toggle-card="${escHtml(item.card_id)}">
+          <button type="button" class="rec-expand-btn" data-toggle-card="${escHtml(expandKey)}">
             <span>${isExpanded ? "收起回饋明細與來源" : `查看回饋明細與來源（${item.breakdown.length} 條規則${item.conditional_hints.length ? ` · ${item.conditional_hints.length} 條可解鎖` : ""}）`}</span>
             <span>${isExpanded ? "▲" : "▼"}</span>
           </button>
@@ -533,7 +550,7 @@ function renderRecommendations(items) {
     .join("");
 }
 
-// ---------- Tab 2: Carry Profiles & 33-Bank Wallet Catalog ----------
+// ---------- Tab 2: Carry Profiles & 33-Bank Multi-Variant Wallet Catalog ----------
 
 function setWalletMode(mode) {
   state.walletMode = mode;
@@ -544,11 +561,10 @@ function setWalletMode(mode) {
 
 function renderCarryProfileView() {
   const activeProf = getActiveProfile();
-  const ownedCards = state.cards.filter((c) => c.in_wallet);
-  const packedSet = new Set(activeProf?.card_ids || []);
+  const packedSet = new Set(activeProf?.wallet_ids || []);
 
   $("#carry-banner-title").textContent = activeProf ? `${activeProf.icon || "🎒"} ${activeProf.name}` : "本次出門帶的卡";
-  $("#carry-banner-desc").textContent = `您目前共持有 ${ownedCards.length} 張卡，已勾選 ${packedSet.size} 張放入此出門卡包。`;
+  $("#carry-banner-desc").textContent = `您共持有 ${state.walletItems.length} 張卡（含同卡不同卡種／卡等），已勾選 ${packedSet.size} 張放入此卡包。`;
   $("#carry-count-num").textContent = packedSet.size;
 
   $("#wallet-profile-pills").innerHTML = state.profiles
@@ -563,7 +579,7 @@ function renderCarryProfileView() {
   $("#btn-carry-delete").disabled = state.profiles.length <= 1;
 
   const listEl = $("#carry-cards-list");
-  if (ownedCards.length === 0) {
+  if (state.walletItems.length === 0) {
     listEl.innerHTML = `
       <div class="empty-state">
         您尚未設定「我擁有的卡」。<br/>
@@ -574,14 +590,18 @@ function renderCarryProfileView() {
     return;
   }
 
-  // Show packed cards first, then unpacked owned cards
-  const sorted = [...ownedCards].sort((a, b) => Number(packedSet.has(b.id)) - Number(packedSet.has(a.id)) || a.sort_order - b.sort_order);
+  // Show packed variants first, then unpacked variants
+  const sorted = [...state.walletItems].sort(
+    (a, b) =>
+      Number(packedSet.has(b.wallet_id)) - Number(packedSet.has(a.wallet_id)) ||
+      a.card.sort_order - b.card.sort_order ||
+      a.selected_network.localeCompare(b.selected_network)
+  );
 
   listEl.innerHTML = sorted
-    .map((c) => {
-      const packed = packedSet.has(c.id);
-      const net = c.wallet?.selected_network || c.networks[0];
-      const tier = c.wallet?.selected_tier || c.tiers[0];
+    .map((w) => {
+      const c = w.card;
+      const packed = packedSet.has(w.wallet_id);
       return `
         <div class="wallet-card-item ${packed ? "owned" : ""}">
           <div class="wallet-card-top">
@@ -591,10 +611,12 @@ function renderCarryProfileView() {
                 <h3 class="wallet-card-name">
                   <span class="bank-pill" style="background:${escHtml(c.bank_accent_color || c.accent_color)}">${escHtml(c.bank_short_name)}</span>${escHtml(c.name)}
                 </h3>
-                <p class="wallet-card-summary">${escHtml(net)} · ${escHtml(tier)} · ${escHtml(c.primary_currency_name)}</p>
+                <p class="wallet-card-summary">
+                  <span class="variant-badge">${escHtml(w.selected_network)} · ${escHtml(w.selected_tier)}</span>${escHtml(w.primary_currency_name)}
+                </p>
               </div>
             </div>
-            <button type="button" class="wallet-toggle-btn ${packed ? "owned" : ""}" data-toggle-carry="${escHtml(c.id)}">
+            <button type="button" class="wallet-toggle-btn ${packed ? "owned" : ""}" data-toggle-carry="${escHtml(w.wallet_id)}">
               ${packed ? "✓ 已帶出門" : "+ 帶這張"}
             </button>
           </div>
@@ -606,21 +628,21 @@ function renderCarryProfileView() {
 
 function renderWalletCatalog() {
   const bankObj = state.banks.find((b) => b.id === state.walletFilterBank);
-  const ownedTotal = state.cards.filter((c) => c.in_wallet).length;
+  const ownedTotal = state.walletItems.length;
   const ownedInBank = bankObj
-    ? state.cards.filter((c) => c.in_wallet && c.bank_id === bankObj.id).length
+    ? state.walletItems.filter((w) => w.card.bank_id === bankObj.id).length
     : ownedTotal;
 
   $("#wallet-count-num").textContent = ownedInBank;
   if (bankObj) {
     $("#bank-banner-eyebrow").textContent = `${bankObj.short_name}信用卡全覽`;
     $("#bank-banner-title").textContent = `${bankObj.name}（${bankObj.card_count} 張）`;
-    $("#bank-banner-desc").textContent = `勾選持有的${bankObj.short_name}卡別並設定卡組織，將即時加入跨銀行推薦。`;
+    $("#bank-banner-desc").textContent = `同一張卡支援加入多張不同卡組織（VISA/JCB/Mastercard）或卡等（如世界卡＋鈦金卡）。`;
     $("#wallet-bank-banner").style.background = bankObj.accent_color;
   } else {
     $("#bank-banner-eyebrow").textContent = "全台 33 家發卡銀行總覽";
     $("#bank-banner-title").textContent = `全台 ${state.banks.length} 家銀行（${state.cards.length} 張卡）`;
-    $("#bank-banner-desc").textContent = "可使用下方選單快速切換任一家台灣發卡銀行，所有設定自動離線儲存。";
+    $("#bank-banner-desc").textContent = "同一張卡可依實際持有情況加入多張不同卡組織或卡等，所有設定自動離線儲存。";
     $("#wallet-bank-banner").style.background = "var(--jade)";
   }
 
@@ -644,9 +666,44 @@ function renderWalletCatalog() {
 
   container.innerHTML = filtered
     .map((c) => {
-      const owned = c.in_wallet;
-      const selNet = c.wallet?.selected_network || c.networks[0];
-      const selTier = c.wallet?.selected_tier || c.tiers[0];
+      const variants = c.wallet_variants || [];
+      const owned = variants.length > 0;
+      const canAddMore = Boolean(pickNextUnownedCombo(c));
+
+      const variantsHtml = owned
+        ? `
+          <div class="variants-list">
+            ${variants
+              .map((v) => {
+                // Ensure current legacy tier value stays selectable if not in c.tiers
+                const netOpts = c.networks.includes(v.selected_network)
+                  ? c.networks
+                  : [v.selected_network, ...c.networks];
+                const tierOpts = c.tiers.includes(v.selected_tier)
+                  ? c.tiers
+                  : [v.selected_tier, ...c.tiers];
+                return `
+                  <div class="variant-row" data-variant-row="${escHtml(v.wallet_id)}" data-card-id="${escHtml(c.id)}">
+                    <select data-variant-net="${escHtml(v.wallet_id)}" aria-label="國際組織">
+                      ${netOpts.map((n) => `<option value="${escHtml(n)}" ${n === v.selected_network ? "selected" : ""}>${escHtml(n)}</option>`).join("")}
+                    </select>
+                    <select data-variant-tier="${escHtml(v.wallet_id)}" aria-label="卡片等級">
+                      ${tierOpts.map((t) => `<option value="${escHtml(t)}" ${t === v.selected_tier ? "selected" : ""}>${escHtml(t)}</option>`).join("")}
+                    </select>
+                    <button type="button" class="variant-remove-btn" data-remove-variant="${escHtml(v.wallet_id)}">移除</button>
+                  </div>
+                `;
+              })
+              .join("")}
+            ${
+              canAddMore
+                ? `<button type="button" class="variant-add-btn" data-add-variant="${escHtml(c.id)}">+ 再加一張不同卡種／卡等（如多卡組織或不同卡等）</button>`
+                : ""
+            }
+          </div>
+        `
+        : "";
+
       return `
         <div class="wallet-card-item ${owned ? "owned" : ""}">
           <div class="wallet-card-top">
@@ -665,30 +722,13 @@ function renderWalletCatalog() {
                 </div>
               </div>
             </div>
-            <button type="button" class="wallet-toggle-btn ${owned ? "owned" : ""}" data-toggle-wallet="${escHtml(c.id)}">
-              ${owned ? "✓ 已持有" : "+ 加入"}
-            </button>
+            ${
+              owned
+                ? `<span class="wallet-toggle-btn owned" style="cursor:default;">✓ 持有 ${variants.length} 張</span>`
+                : `<button type="button" class="wallet-toggle-btn" data-add-variant="${escHtml(c.id)}">+ 加入</button>`
+            }
           </div>
-          ${
-            owned
-              ? `
-            <div class="wallet-config-row">
-              <label>
-                國際組織（影響 JCB/VISA 專屬優惠）
-                <select data-wallet-net="${escHtml(c.id)}">
-                  ${c.networks.map((n) => `<option value="${escHtml(n)}" ${n === selNet ? "selected" : ""}>${escHtml(n)}</option>`).join("")}
-                </select>
-              </label>
-              <label>
-                卡片等級
-                <select data-wallet-tier="${escHtml(c.id)}">
-                  ${c.tiers.map((t) => `<option value="${escHtml(t)}" ${t === selTier ? "selected" : ""}>${escHtml(t)}</option>`).join("")}
-                </select>
-              </label>
-            </div>
-          `
-              : ""
-          }
+          ${variantsHtml}
         </div>
       `;
     })
@@ -699,12 +739,12 @@ function renderWalletCatalog() {
 
 function renderPromosTab() {
   const activeProf = getActiveProfile();
-  const carrySet = new Set(activeProf?.card_ids || []);
+  const carryCardSet = new Set(activeProf?.card_ids || []);
 
   const filtered = state.promos.filter((p) => {
     if (state.promoFilterBank !== "all" && p.bank_id !== state.promoFilterBank) return false;
     if (state.promoFilter === "wallet") return p.in_wallet;
-    if (state.promoFilter === "carry") return carrySet.has(p.card_id);
+    if (state.promoFilter === "carry") return carryCardSet.has(p.card_id);
     if (state.promoFilter === "reg") return p.requires_registration;
     if (state.promoFilter === "expiring") return p.status === "expiring_soon" || p.status === "expired";
     return true;
@@ -736,6 +776,7 @@ function renderPromosTab() {
       if (p.min_spend > 0) conds.push(`滿 NT$${p.min_spend.toLocaleString()}`);
       if (p.cap_original_units != null) conds.push(`上限 ${p.cap_original_units} ${p.unit_label}`);
       if (p.network_restriction) conds.push(`限 ${p.network_restriction}`);
+      if (p.tier_restriction) conds.push(`限 ${p.tier_restriction}`);
       if (p.waives_overseas_fee) conds.push("免 1.5% 海外手續費");
 
       return `
@@ -820,7 +861,7 @@ function renderSettingsTab() {
       <div><strong>執行模式：</strong>${state.health.mode === "offline_apk" ? "Android 手機離線獨立引擎" : "FastAPI + SQLite 本地資料庫"}</div>
       <div><strong>資料儲存：</strong><code>${escHtml(state.health.db_path)}</code></div>
       <div><strong>收錄規模：</strong>全台 ${state.health.banks_count} 家發卡銀行 · ${state.health.cards_count} 張卡 · ${state.health.active_promos_count} 條有效優惠</div>
-      <div><strong>個人設定：</strong>持有 ${state.health.wallet_count} 張卡 · ${state.health.profiles_count} 個出門卡包</div>
+      <div><strong>個人設定：</strong>持有 ${state.health.wallet_count} 張卡（支援同卡多卡種／卡等）· ${state.health.profiles_count} 個出門卡包</div>
     `;
   }
 
@@ -1082,9 +1123,9 @@ function bindEvents() {
   $("#recommend-list").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-toggle-card]");
     if (!btn) return;
-    const cid = btn.dataset.toggleCard;
-    if (state.expandedCards.has(cid)) state.expandedCards.delete(cid);
-    else state.expandedCards.add(cid);
+    const key = btn.dataset.toggleCard;
+    if (state.expandedCards.has(key)) state.expandedCards.delete(key);
+    else state.expandedCards.add(key);
     runRecommend();
   });
 
@@ -1110,7 +1151,7 @@ function bindEvents() {
     if (!name || !name.trim()) return;
     const res = await api("/api/profiles", {
       method: "POST",
-      body: JSON.stringify({ name: name.trim(), icon: "💼", card_ids: [], set_active: true }),
+      body: JSON.stringify({ name: name.trim(), icon: "💼", wallet_ids: [], set_active: true }),
     });
     state.scenario.profile_id = res.id;
     showToast(`已建立並切換至「${name.trim()}」`);
@@ -1120,12 +1161,12 @@ function bindEvents() {
   $("#btn-carry-select-all").addEventListener("click", async () => {
     const prof = getActiveProfile();
     if (!prof) return;
-    const allOwnedIds = state.cards.filter((c) => c.in_wallet).map((c) => c.id);
+    const allOwnedWids = state.walletItems.map((w) => w.wallet_id);
     await api(`/api/profiles/${prof.id}`, {
       method: "PUT",
-      body: JSON.stringify({ card_ids: allOwnedIds }),
+      body: JSON.stringify({ wallet_ids: allOwnedWids }),
     });
-    showToast(`已將全部 ${allOwnedIds.length} 張持有卡放入「${prof.name}」`);
+    showToast(`已將全部 ${allOwnedWids.length} 張持有卡放入「${prof.name}」`);
     await refreshAll();
   });
 
@@ -1134,7 +1175,7 @@ function bindEvents() {
     if (!prof) return;
     await api(`/api/profiles/${prof.id}`, {
       method: "PUT",
-      body: JSON.stringify({ card_ids: [] }),
+      body: JSON.stringify({ wallet_ids: [] }),
     });
     showToast(`已清空「${prof.name}」`);
     await refreshAll();
@@ -1168,16 +1209,16 @@ function bindEvents() {
     if (!btn) return;
     const prof = getActiveProfile();
     if (!prof) return;
-    const cid = btn.dataset.toggleCarry;
+    const wid = btn.dataset.toggleCarry;
     const res = await api(`/api/profiles/${prof.id}/toggle-card`, {
       method: "POST",
-      body: JSON.stringify({ card_id: cid }),
+      body: JSON.stringify({ wallet_id: wid }),
     });
     showToast(res.included ? `已放入「${prof.name}」` : `已從「${prof.name}」移除`);
     await refreshAll();
   });
 
-  // Tab 2B: Owned Cards (All 33 Banks)
+  // Tab 2B: Owned Cards (All 33 Banks + Multi-Variant Support)
   $("#select-wallet-bank").addEventListener("change", (e) => {
     state.walletFilterBank = e.target.value;
     renderBankControls();
@@ -1206,43 +1247,69 @@ function bindEvents() {
   });
 
   $("#cards-catalog-list").addEventListener("click", async (e) => {
-    const btn = e.target.closest("[data-toggle-wallet]");
-    if (!btn) return;
-    const cid = btn.dataset.toggleWallet;
+    const addBtn = e.target.closest("[data-add-variant]");
+    if (addBtn) {
+      const cid = addBtn.dataset.addVariant;
+      const card = state.cards.find((c) => c.id === cid);
+      if (!card) return;
+      const nextCombo = pickNextUnownedCombo(card);
+      if (!nextCombo) {
+        showToast("此卡所有卡種與卡等組合皆已加入");
+        return;
+      }
+      try {
+        await api("/api/wallet", {
+          method: "POST",
+          body: JSON.stringify({
+            card_id: cid,
+            selected_network: nextCombo.network,
+            selected_tier: nextCombo.tier,
+          }),
+        });
+        showToast(`已加入：${card.name}（${nextCombo.network} · ${nextCombo.tier}）`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 3200);
+      }
+      return;
+    }
+
+    const remBtn = e.target.closest("[data-remove-variant]");
+    if (remBtn) {
+      const wid = remBtn.dataset.removeVariant;
+      await api(`/api/wallet/${encodeURIComponent(wid)}`, { method: "DELETE" });
+      showToast("已移除該張卡片");
+      await refreshAll();
+    }
+  });
+
+  $("#cards-catalog-list").addEventListener("change", async (e) => {
+    const netSel = e.target.closest("[data-variant-net]");
+    const tierSel = e.target.closest("[data-variant-tier]");
+    if (!netSel && !tierSel) return;
+    const row = e.target.closest("[data-variant-row]");
+    if (!row) return;
+    const oldWid = row.dataset.variantRow;
+    const cid = row.dataset.cardId;
+    const newNet = row.querySelector("[data-variant-net]").value;
+    const newTier = row.querySelector("[data-variant-tier]").value;
     const card = state.cards.find((c) => c.id === cid);
-    if (!card) return;
-    if (card.in_wallet) {
-      await api(`/api/wallet/${cid}`, { method: "DELETE" });
-      showToast(`已從持有卡片移除：${card.name}`);
-    } else {
+    try {
       await api("/api/wallet", {
         method: "POST",
         body: JSON.stringify({
           card_id: cid,
-          selected_network: card.networks[0],
-          selected_tier: card.tiers[0],
+          old_wallet_id: oldWid,
+          selected_network: newNet,
+          selected_tier: newTier,
         }),
       });
-      showToast(`已加入持有卡片：${card.name}`);
+      showToast(`已更新：${card?.name || cid}（${newNet} · ${newTier}）`);
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 3400);
+      renderWalletCatalog();
     }
-    await refreshAll();
-  });
-
-  $("#cards-catalog-list").addEventListener("change", async (e) => {
-    const netSel = e.target.closest("[data-wallet-net]");
-    const tierSel = e.target.closest("[data-wallet-tier]");
-    if (!netSel && !tierSel) return;
-    const cid = netSel ? netSel.dataset.walletNet : tierSel.dataset.walletTier;
-    const card = state.cards.find((c) => c.id === cid);
-    if (!card) return;
-    const newNet = netSel ? netSel.value : card.wallet?.selected_network || card.networks[0];
-    const newTier = tierSel ? tierSel.value : card.wallet?.selected_tier || card.tiers[0];
-    await api("/api/wallet", {
-      method: "POST",
-      body: JSON.stringify({ card_id: cid, selected_network: newNet, selected_tier: newTier }),
-    });
-    showToast(`已更新 ${card.name}（${newNet} · ${newTier}）`);
-    await refreshAll();
   });
 
   // Tab 3: Promos Filters & Registration Toggle

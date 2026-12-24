@@ -1,6 +1,6 @@
 {
   "version": "2.0.0",
-  "generated_at": "2026-12-24T14:04:52",
+  "generated_at": "2026-12-24T14:50:24",
   "banks": [
     {
       "id": "aeon",
@@ -279,8 +279,12 @@
         "Mastercard"
       ],
       "tiers": [
-        "御璽卡/晶緻卡",
-        "鼎極卡"
+        "御璽卡",
+        "晶緻卡",
+        "鈦金卡",
+        "鼎極卡",
+        "鼎極無限卡",
+        "極緻卡"
       ],
       "primary_currency": "LINE_POINTS",
       "annual_fee_note": "綁定 LINE Pay 期間享終身免年費（鼎極卡依規定）",
@@ -299,8 +303,10 @@
         "VISA"
       ],
       "tiers": [
-        "鈦金卡/御璽卡",
-        "世界卡"
+        "鈦金卡",
+        "御璽卡",
+        "世界卡",
+        "無限卡"
       ],
       "primary_currency": "OPENPOINT",
       "annual_fee_note": "首年免年費，電子帳單或綁定任務次年免年費",
@@ -13695,13 +13701,13 @@
     {
       "card_id": "ctbc_linepay",
       "selected_network": "VISA",
-      "selected_tier": "御璽卡/晶緻卡",
+      "selected_tier": "御璽卡",
       "notes": "主力日常＋海外實體卡"
     },
     {
       "card_id": "ctbc_uniopen",
       "selected_network": "Mastercard",
-      "selected_tier": "鈦金卡/御璽卡",
+      "selected_tier": "鈦金卡",
       "notes": "7-11／統一集團＋海外高回饋卡"
     },
     {
