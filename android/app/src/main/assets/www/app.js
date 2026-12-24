@@ -1,5 +1,34 @@
 import { api, detectRuntimeMode, getRuntimeMode } from "./offline_engine.js";
 
+const APP_VERSION = "2.2.0";
+
+function getAppVersionInfo() {
+  try {
+    if (window.CardWiseNative && typeof window.CardWiseNative.getVersionName === "function") {
+      const name = window.CardWiseNative.getVersionName() || APP_VERSION;
+      const code =
+        typeof window.CardWiseNative.getVersionCode === "function"
+          ? window.CardWiseNative.getVersionCode()
+          : null;
+      return {
+        version: name,
+        build: code,
+        isNativeApk: true,
+        label: code ? `v${name}（Build ${code} · Android 固定簽章版）` : `v${name}（Android 版）`,
+      };
+    }
+  } catch {
+    // Fallback to web/bundle version
+  }
+  const v = state?.health?.app_version || APP_VERSION;
+  return {
+    version: v,
+    build: null,
+    isNativeApk: false,
+    label: `v${v}（${getRuntimeMode() === "offline_apk" ? "離線版" : "網頁伺服器版"}）`,
+  };
+}
+
 const PAYMENT_LABELS = {
   physical_card: "實體刷卡",
   apple_google_pay: "Apple/Google Pay",
@@ -167,6 +196,9 @@ function updateHeader() {
   const activeProf = getActiveProfile();
   const carryCnt = activeProf?.card_count ?? 0;
   const bankCnt = state.banks.length || 33;
+  const ver = getAppVersionInfo();
+  const verEl = $("#app-version-pill");
+  if (verEl) verEl.textContent = `v${ver.version}`;
   $("#header-subtitle").textContent = `${bankCnt} 行 · 持有 ${owned} 張 · 帶 ${carryCnt} 張`;
   const mode = getRuntimeMode();
   $("#offline-badge-text").textContent = mode === "offline_apk" ? "手機離線版" : "離線就緒";
@@ -857,7 +889,9 @@ function renderSettingsTab() {
     .join("");
 
   if (state.health) {
+    const ver = getAppVersionInfo();
     $("#backend-status-box").innerHTML = `
+      <div><strong>App 版本：</strong><code>${escHtml(ver.label)}</code></div>
       <div><strong>執行模式：</strong>${state.health.mode === "offline_apk" ? "Android 手機離線獨立引擎" : "FastAPI + SQLite 本地資料庫"}</div>
       <div><strong>資料儲存：</strong><code>${escHtml(state.health.db_path)}</code></div>
       <div><strong>收錄規模：</strong>全台 ${state.health.banks_count} 家發卡銀行 · ${state.health.cards_count} 張卡 · ${state.health.active_promos_count} 條有效優惠</div>

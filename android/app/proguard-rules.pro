@@ -1,2 +1,5 @@
-# Keep WebView JS interfaces if added in the future
+# Keep WebView JS interfaces
 -keepattributes *Annotation*
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

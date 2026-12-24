@@ -1865,3 +1865,29 @@ body {
   color: var(--jade-text);
   margin-right: 4px;
 }
+
+/* ========== V2.2 In-App Version Pill ========== */
+
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.brand-title-row h1 {
+  white-space: nowrap;
+}
+
+.version-pill {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--jade-soft);
+  color: var(--jade-text);
+  border: 1px solid hsl(172, 40%, 82%);
+  line-height: 1.4;
+}
