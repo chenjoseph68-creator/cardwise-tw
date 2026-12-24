@@ -1,6 +1,6 @@
 import { api, detectRuntimeMode, getRuntimeMode } from "./offline_engine.js";
 
-const APP_VERSION = "2.3.0";
+const APP_VERSION = "2.4.0";
 
 function getAppVersionInfo() {
   try {
@@ -29,18 +29,30 @@ function getAppVersionInfo() {
   };
 }
 
-// Per-card explicit network -> tier mapping where banks issue distinct tiers per network
+const CUSTOM_TIER_VALUE = "__custom_tier__";
+
+// Per-card explicit network -> tier mapping (preserves discontinued/legacy & top tiers for existing holders)
 const CARD_NETWORK_TIERS = {
   ctbc_linepay: {
-    VISA: ["御璽卡", "鼎極無限卡"],
+    VISA: ["御璽卡", "商務御璽卡", "鼎極無限卡"],
     JCB: ["晶緻卡", "極緻卡"],
-    Mastercard: ["鈦金卡"],
+    Mastercard: ["鈦金卡", "商務鈦金卡", "世界卡", "世界之極卡"],
   },
   ctbc_uniopen: {
-    Mastercard: ["鈦金卡", "世界卡"],
-    VISA: ["御璽卡", "無限卡"],
+    Mastercard: ["鈦金卡", "商務鈦金卡", "世界卡"],
+    VISA: ["御璽卡", "商務御璽卡", "無限卡"],
   },
 };
+
+const TIER_OPTION_ANNOTATIONS = {
+  "ctbc_linepay::VISA::鼎極無限卡": "鼎極無限卡（邀請制）",
+  "ctbc_linepay::JCB::晶緻卡": "晶緻卡（2026/6停辦・舊戶可用）",
+  "ctbc_linepay::JCB::極緻卡": "極緻卡（2026/1停辦・舊戶可用）",
+};
+
+function formatTierOptionLabel(cardId, network, tier) {
+  return TIER_OPTION_ANNOTATIONS[`${cardId}::${network}::${tier}`] || tier;
+}
 
 function splitAtomicTiers(rawTiers) {
   const out = [];
@@ -812,7 +824,13 @@ function renderWalletCatalog() {
                       ${netOpts.map((n) => `<option value="${escHtml(n)}" ${n === v.selected_network ? "selected" : ""}>${escHtml(n)}</option>`).join("")}
                     </select>
                     <select data-variant-tier="${escHtml(v.wallet_id)}" aria-label="卡片等級">
-                      ${tierOpts.map((t) => `<option value="${escHtml(t)}" ${t === v.selected_tier ? "selected" : ""}>${escHtml(t)}</option>`).join("")}
+                      ${tierOpts
+                        .map(
+                          (t) =>
+                            `<option value="${escHtml(t)}" ${t === v.selected_tier ? "selected" : ""}>${escHtml(formatTierOptionLabel(c.id, v.selected_network, t))}</option>`
+                        )
+                        .join("")}
+                      <option value="${CUSTOM_TIER_VALUE}">＋ 自訂卡等（停辦／舊卡）…</option>
                     </select>
                     <button type="button" class="variant-remove-btn" data-remove-variant="${escHtml(v.wallet_id)}">移除</button>
                   </div>
@@ -1430,6 +1448,22 @@ function bindEvents() {
     const newNet = row.querySelector("[data-variant-net]").value;
     let newTier = row.querySelector("[data-variant-tier]").value;
     const card = state.cards.find((c) => c.id === cid);
+
+    if (tierSel && newTier === CUSTOM_TIER_VALUE) {
+      const customName = window.prompt(
+        `請輸入「${card?.name || cid}（${newNet}）」卡面上的實際卡等名稱（例如：世界卡、商務御璽卡、鼎極世界卡）`,
+        ""
+      );
+      const cleaned = String(customName || "")
+        .trim()
+        .replaceAll("/", "-")
+        .replaceAll("::", "-");
+      if (!cleaned) {
+        renderWalletCatalog();
+        return;
+      }
+      newTier = cleaned;
+    }
 
     if (netSel && card) {
       const otherOwned = new Set(
