@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>CardWise 台灣刷卡顧問｜全台 33 家銀行信用卡優惠分析</title>
+  <meta name="description" content="台灣全銀行離線優先刷卡優惠分析工具：完整收錄全台 33 家發卡銀行、出門卡包設定、官方來源與登錄連結、時效提醒與原始幣別換算。" />
+  <meta name="theme-color" content="#097267" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23097267'/%3E%3Crect x='6' y='9' width='20' height='14' rx='3' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cline x1='6' y1='14' x2='26' y2='14' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="5" width="20" height="14" rx="3" />
+            <line x1="2" y1="10" x2="22" y2="10" />
+            <line x1="6" y1="15" x2="10" y2="15" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>CardWise 刷卡顧問</h1>
+          <p id="header-subtitle" class="header-sub">載入全台 33 家銀行離線資料庫…</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="header-sync-btn" id="btn-header-sync" title="手動更新最新信用卡與優惠資訊">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10" />
+            <polyline points="1 20 1 14 7 14" />
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+          </svg>
+          <span>更新</span>
+        </button>
+        <div class="header-status" id="offline-badge" title="支援完全離線試算與儲存">
+          <span class="status-dot"></span>
+          <span id="offline-badge-text">離線就緒</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Viewport -->
+    <main class="app-main" id="app-main">
+      <!-- TAB 1: REDESIGNED CHECKOUT RECOMMENDATION -->
+      <section id="tab-recommend" class="tab-panel active" aria-label="刷卡情境推薦">
+        <!-- Scope & Carry Profile Switcher -->
+        <div class="scope-card">
+          <div class="segmented three-col" id="seg-scope" role="radiogroup" aria-label="比較卡片範圍">
+            <button type="button" class="seg-btn active" data-scope="carry" id="scope-btn-carry">本次出門 (0)</button>
+            <button type="button" class="seg-btn" data-scope="wallet" id="scope-btn-wallet">我擁有的 (0)</button>
+            <button type="button" class="seg-btn" data-scope="all" id="scope-btn-all">全台 33 行</button>
+          </div>
+          <div class="carry-quick-bar" id="carry-quick-bar">
+            <div class="chip-scroll compact" id="carry-profile-pills"></div>
+            <button type="button" class="carry-edit-link" id="btn-jump-carry-edit">調整帶卡 →</button>
+          </div>
+        </div>
+
+        <!-- 1-Tap Checkout Presets -->
+        <div class="presets-bar">
+          <div class="chip-scroll" id="chips-presets">
+            <button type="button" class="preset-chip" data-preset="dining">餐飲美食</button>
+            <button type="button" class="preset-chip" data-preset="convenience">超商 7-11</button>
+            <button type="button" class="preset-chip" data-preset="ecommerce">國內網購</button>
+            <button type="button" class="preset-chip" data-preset="line_pay">LINE Pay</button>
+            <button type="button" class="preset-chip" data-preset="japan_korea">日韓實體</button>
+            <button type="button" class="preset-chip" data-preset="department">百貨購物</button>
+            <button type="button" class="preset-chip" data-preset="gas">加油站</button>
+            <button type="button" class="preset-chip" data-preset="subscription">影音／AI 訂閱</button>
+          </div>
+        </div>
+
+        <!-- Compact Checkout Composer -->
+        <div class="scenario-card compact-composer">
+          <!-- Row 1: Amount + Quick Chips -->
+          <div class="amount-hero-row">
+            <div class="amount-input-wrap compact">
+              <span class="currency-prefix">NT$</span>
+              <input id="input-amount" type="number" min="1" step="100" value="1500" inputmode="numeric" aria-label="消費金額" />
+            </div>
+            <div class="quick-amounts" id="quick-amounts">
+              <button type="button" class="mini-chip" data-amt="500">500</button>
+              <button type="button" class="mini-chip active" data-amt="1500">1,500</button>
+              <button type="button" class="mini-chip" data-amt="3000">3千</button>
+              <button type="button" class="mini-chip" data-amt="10000">1萬</button>
+            </div>
+          </div>
+
+          <!-- Row 2: Channel & Region -->
+          <div class="dual-row">
+            <div class="segmented" id="seg-channel" role="radiogroup" aria-label="消費通路">
+              <button type="button" class="seg-btn active" data-value="physical">實體門市</button>
+              <button type="button" class="seg-btn" data-value="online">線上消費</button>
+            </div>
+            <div class="segmented" id="seg-region" role="radiogroup" aria-label="消費地區">
+              <button type="button" class="seg-btn active" data-value="domestic">國內</button>
+              <button type="button" class="seg-btn" data-value="overseas">海外</button>
+              <button type="button" class="seg-btn" data-value="japan_korea">日韓</button>
+            </div>
+          </div>
+
+          <!-- Row 3: Merchant Search -->
+          <div class="search-wrap">
+            <input id="input-merchant" type="text" placeholder="輸入指定店家觸發特店加碼（星巴克、7-11、momo、SOGO…）" />
+            <button type="button" id="btn-clear-merchant" class="clear-btn hidden" aria-label="清除商家">✕</button>
+          </div>
+
+          <!-- Row 4: Collapsible Advanced Filters Accordion -->
+          <button type="button" class="accordion-toggle" id="btn-toggle-advanced" aria-expanded="false">
+            <span class="accordion-summary" id="advanced-summary-text">付款：實體刷卡 · 類別：一般消費 · 含登錄</span>
+            <span class="accordion-chevron" id="advanced-chevron">進階條件 ▾</span>
+          </button>
+
+          <div class="advanced-drawer hidden" id="advanced-drawer">
+            <div class="field-group">
+              <label class="field-label">付款方式</label>
+              <div class="chip-scroll" id="chips-payment">
+                <button type="button" class="filter-chip active" data-value="physical_card">實體刷卡</button>
+                <button type="button" class="filter-chip" data-value="apple_google_pay">Apple / Google Pay</button>
+                <button type="button" class="filter-chip" data-value="line_pay">LINE Pay</button>
+                <button type="button" class="filter-chip" data-value="jko_pay">街口支付</button>
+                <button type="button" class="filter-chip" data-value="taishin_pay">台新 Pay</button>
+                <button type="button" class="filter-chip" data-value="icash_pay">icash Pay</button>
+                <button type="button" class="filter-chip" data-value="pi_wallet">Pi 拍錢包</button>
+                <button type="button" class="filter-chip" data-value="cpc_pay">中油 Pay</button>
+                <button type="button" class="filter-chip" data-value="hami_pay">Hami Pay</button>
+                <button type="button" class="filter-chip" data-value="other_wallet">其他行動支付</button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label">消費類別</label>
+              <div class="chip-scroll" id="chips-category">
+                <button type="button" class="filter-chip active" data-value="general">一般消費</button>
+                <button type="button" class="filter-chip" data-value="dining">餐飲美食</button>
+                <button type="button" class="filter-chip" data-value="convenience">超商量販</button>
+                <button type="button" class="filter-chip" data-value="department">百貨購物</button>
+                <button type="button" class="filter-chip" data-value="travel_hotel">旅遊飯店</button>
+                <button type="button" class="filter-chip" data-value="ecommerce">網路購物</button>
+                <button type="button" class="filter-chip" data-value="gas">加油站</button>
+                <button type="button" class="filter-chip" data-value="delivery">外送平台</button>
+                <button type="button" class="filter-chip" data-value="telecom">電信費</button>
+                <button type="button" class="filter-chip" data-value="transit">大眾交通</button>
+                <button type="button" class="filter-chip" data-value="entertainment">影城娛樂</button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label">熱門特店快選</label>
+              <div class="chip-scroll compact" id="chips-merchants">
+                <button type="button" class="tag-chip" data-merchant="7-ELEVEN" data-cat="convenience">7-ELEVEN</button>
+                <button type="button" class="tag-chip" data-merchant="Costco" data-cat="convenience">Costco</button>
+                <button type="button" class="tag-chip" data-merchant="momo" data-cat="ecommerce" data-channel="online">momo</button>
+                <button type="button" class="tag-chip" data-merchant="蝦皮" data-cat="ecommerce" data-channel="online">蝦皮</button>
+                <button type="button" class="tag-chip" data-merchant="PChome" data-cat="ecommerce" data-channel="online">PChome</button>
+                <button type="button" class="tag-chip" data-merchant="大全聯" data-cat="convenience">大全聯</button>
+                <button type="button" class="tag-chip" data-merchant="星巴克" data-cat="dining">星巴克</button>
+                <button type="button" class="tag-chip" data-merchant="王品" data-cat="dining">王品</button>
+                <button type="button" class="tag-chip" data-merchant="ChatGPT" data-cat="entertainment" data-channel="online">ChatGPT/Netflix</button>
+                <button type="button" class="tag-chip" data-merchant="SOGO" data-cat="department">SOGO</button>
+                <button type="button" class="tag-chip" data-merchant="Agoda" data-cat="travel_hotel" data-channel="online">Agoda</button>
+                <button type="button" class="tag-chip" data-merchant="中油" data-cat="gas" data-pm="cpc_pay">中油</button>
+                <button type="button" class="tag-chip" data-merchant="foodpanda" data-cat="delivery" data-channel="online">foodpanda</button>
+              </div>
+            </div>
+
+            <div class="options-bar">
+              <label class="toggle-inline">
+                <input type="checkbox" id="chk-include-reg" checked />
+                <span>含需登錄活動</span>
+              </label>
+              <label class="toggle-inline hidden" id="wrap-overseas-fee">
+                <input type="checkbox" id="chk-overseas-fee" checked />
+                <span>扣海外 1.5% 費</span>
+              </label>
+              <button type="button" class="ghost-btn" id="btn-reset-scenario" style="margin-left:auto;">重設條件</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recommendation Results Header -->
+        <div class="section-header">
+          <div>
+            <h2 class="section-title" id="recommend-title">最佳刷卡推薦</h2>
+            <p class="section-meta" id="recommend-meta">依換算等值新台幣淨回饋排序</p>
+          </div>
+          <span class="date-pill" id="ref-date-pill">2026/12/24</span>
+        </div>
+
+        <div id="recommend-list" class="recommend-list"></div>
+      </section>
+
+      <!-- TAB 2: MY WALLET & CARRY PROFILES -->
+      <section id="tab-wallet" class="tab-panel" aria-label="我的卡片與出門卡包">
+        <!-- Dual Mode Switch -->
+        <div class="segmented mode-switch-top" id="seg-wallet-mode" role="tablist">
+          <button type="button" class="seg-btn active" data-mode="carry" id="wallet-mode-carry">本次出門帶的卡</button>
+          <button type="button" class="seg-btn" data-mode="owned" id="wallet-mode-owned">我擁有的卡（全台 33 行）</button>
+        </div>
+
+        <!-- SUB-VIEW A: CARRY PROFILES -->
+        <div id="wallet-view-carry">
+          <div class="bank-banner carry-banner">
+            <div>
+              <span class="bank-eyebrow">出門卡包 PROFILE</span>
+              <h2 class="bank-title" id="carry-banner-title">本次出門帶的卡</h2>
+              <p class="bank-desc" id="carry-banner-desc">勾選這次出門實際帶在身上或綁在手機裡的卡，刷卡推薦會優先從這個卡包挑選。</p>
+            </div>
+            <div class="wallet-counter">
+              <strong id="carry-count-num">0</strong>
+              <span>張帶出門</span>
+            </div>
+          </div>
+
+          <!-- Profile Tabs + Add Button -->
+          <div class="profile-bar">
+            <div class="chip-scroll" id="wallet-profile-pills"></div>
+            <button type="button" class="mini-add-btn" id="btn-new-profile">+ 新增卡包</button>
+          </div>
+
+          <!-- Active Profile Actions -->
+          <div class="profile-actions-bar">
+            <button type="button" class="ghost-btn" id="btn-carry-select-all">全部帶出門</button>
+            <button type="button" class="ghost-btn" id="btn-carry-clear">清空本卡包</button>
+            <button type="button" class="ghost-btn" id="btn-carry-rename">重新命名</button>
+            <button type="button" class="danger-text-btn" id="btn-carry-delete" style="margin-left:auto;">刪除卡包</button>
+          </div>
+
+          <div id="carry-cards-list" class="cards-list"></div>
+        </div>
+
+        <!-- SUB-VIEW B: OWNED CARDS ACROSS ALL 33 BANKS -->
+        <div id="wallet-view-owned" class="hidden">
+          <div class="bank-banner" id="wallet-bank-banner">
+            <div>
+              <span class="bank-eyebrow" id="bank-banner-eyebrow">全台發卡銀行總覽</span>
+              <h2 class="bank-title" id="bank-banner-title">全部 33 家銀行</h2>
+              <p class="bank-desc" id="bank-banner-desc">勾選您持有的卡片並設定國際組織與卡等，將自動離線儲存。</p>
+            </div>
+            <div class="wallet-counter">
+              <strong id="wallet-count-num">0</strong>
+              <span>張已持有</span>
+            </div>
+          </div>
+
+          <div class="sticky-controls">
+            <!-- Bank Dropdown (Handles all 33 banks cleanly!) -->
+            <div class="bank-picker-row">
+              <select id="select-wallet-bank" class="select-input" aria-label="選擇發卡銀行"></select>
+              <a id="link-bank-reg-page" class="reg-shortcut-btn hidden" href="#" target="_blank" rel="noopener">官網登錄 ↗</a>
+            </div>
+            <!-- Popular Bank Quick Pills -->
+            <div class="chip-scroll" id="chips-wallet-bank"></div>
+            <div class="search-wrap">
+              <input id="input-card-search" type="search" placeholder="搜尋卡別或銀行（如 Unicard、CUBE、星展 eco、LINE Pay、吉鶴卡…）" />
+            </div>
+            <div class="chip-scroll" id="chips-wallet-cat">
+              <button type="button" class="filter-chip active" data-cat="all">全部卡別</button>
+              <button type="button" class="filter-chip" data-cat="owned">已持有</button>
+              <button type="button" class="filter-chip" data-cat="日常點數">日常點數</button>
+              <button type="button" class="filter-chip" data-cat="旅遊哩程">旅遊哩程</button>
+              <button type="button" class="filter-chip" data-cat="百貨購物">百貨購物</button>
+              <button type="button" class="filter-chip" data-cat="生活娛樂">生活娛樂</button>
+            </div>
+          </div>
+
+          <div id="cards-catalog-list" class="cards-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PROMOS, REGISTRATION LINKS & MANUAL UPDATE -->
+      <section id="tab-promos" class="tab-panel" aria-label="優惠情報與自動更新">
+        <div class="promo-hero">
+          <div>
+            <h2 class="section-title">優惠情報與登錄專區</h2>
+            <p class="section-meta">每筆優惠皆附來源網址與銀行官網登錄頁，隨時手動更新。</p>
+          </div>
+          <div class="promo-hero-btns">
+            <button type="button" class="secondary-btn compact-btn" id="btn-promo-sync">↻ 手動更新</button>
+            <button type="button" class="primary-btn compact-btn" id="btn-open-parser">+ 解析條文</button>
+          </div>
+        </div>
+
+        <!-- Promo Filters -->
+        <div class="chip-scroll" id="chips-promo-filter">
+          <button type="button" class="filter-chip active" data-filter="wallet">我的卡片優惠</button>
+          <button type="button" class="filter-chip" data-filter="carry">本次出門卡片</button>
+          <button type="button" class="filter-chip" data-filter="reg">需登錄活動</button>
+          <button type="button" class="filter-chip" data-filter="expiring">14 天內到期</button>
+          <button type="button" class="filter-chip" data-filter="all">全台 33 行全部</button>
+        </div>
+
+        <div class="bank-picker-row" style="margin-top:8px;">
+          <select id="select-promo-bank" class="select-input" aria-label="依銀行篩選優惠"></select>
+        </div>
+
+        <div id="promos-list" class="promos-list"></div>
+      </section>
+
+      <!-- TAB 4: RATES & SETTINGS -->
+      <section id="tab-settings" class="tab-panel" aria-label="點數換算與離線備份">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">點數／哩程等值換算設定</h2>
+            <p class="section-meta">推薦排行會保留原始幣別，並依以下匯率換算新台幣比較。</p>
+          </div>
+          <button type="button" class="ghost-btn" id="btn-reset-rates">重設預設</button>
+        </div>
+
+        <div id="rates-list" class="rates-list"></div>
+
+        <div class="section-header spaced">
+          <div>
+            <h2 class="section-title">離線資料庫與備份</h2>
+            <p class="section-meta" id="db-info-meta">離線持久化儲存</p>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="backup-actions">
+            <button type="button" class="secondary-btn" id="btn-export-backup">匯出 JSON 備份</button>
+            <label class="secondary-btn file-label" for="input-import-backup">匯入 JSON 還原</label>
+            <input type="file" id="input-import-backup" accept=".json" class="hidden" />
+          </div>
+          <div class="status-info-box" id="backend-status-box"></div>
+        </div>
+
+        <div class="section-header spaced">
+          <div>
+            <h2 class="section-title">近期官網同步與更新紀錄</h2>
+          </div>
+        </div>
+        <div id="sync-logs-list" class="logs-list"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="bottom-nav" aria-label="主要導覽">
+      <button type="button" class="nav-btn active" data-tab="recommend" id="nav-recommend">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L15 8.5L22 9.5L17 14.5L18.2 21.5L12 18.2L5.8 21.5L7 14.5L2 9.5L9 8.5L12 2Z" />
+        </svg>
+        <span>刷卡推薦</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="wallet" id="nav-wallet">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="2.5" />
+          <line x1="2" y1="10" x2="22" y2="10" />
+        </svg>
+        <span>我的卡</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="promos" id="nav-promos">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20.59 13.41L13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+          <circle cx="7" cy="7" r="1.5" />
+        </svg>
+        <span>優惠登錄</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="settings" id="nav-settings">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+        <span>換算設定</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Bottom Sheet Modal: Manual Update & OTA Sync -->
+  <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="sync-modal-title">手動更新信用卡與優惠資訊</h3>
+          <p class="modal-sub">一鍵檢查最新銀行優惠、下載雲端優惠包，或貼上最新條文解析</p>
+        </div>
+        <button type="button" class="icon-close" id="btn-close-sync" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sync-option-card">
+          <div class="sync-option-title">1. 一鍵更新最新卡片與優惠</div>
+          <p class="sync-option-desc">連線銀行官網並核對全台 33 家銀行最新收錄資料，不會影響您已選的卡片與出門卡包。</p>
+          <div class="modal-actions">
+            <button type="button" class="primary-btn" id="btn-sync-wallet">更新我持有的卡</button>
+            <button type="button" class="secondary-btn" id="btn-sync-all">更新全台 33 行</button>
+          </div>
+        </div>
+
+        <div class="sync-option-card">
+          <div class="sync-option-title">2. 從雲端優惠庫更新（JSON / GitHub Raw）</div>
+          <p class="sync-option-desc">貼上新版 <code>catalog_bundle.json</code> 網址，即可一鍵同步最新年度信用卡與優惠（手機 APK 離線版也適用）。</p>
+          <input id="input-remote-bundle-url" type="url" class="text-input" placeholder="https://raw.githubusercontent.com/.../catalog_bundle.json" />
+          <button type="button" class="secondary-btn" id="btn-sync-remote-url" style="margin-top:6px;width:100%;">下載並套用遠端優惠庫</button>
+        </div>
+
+        <div class="sync-option-card">
+          <div class="sync-option-title">3. 發現新活動？直接貼上條文即時解析</div>
+          <button type="button" class="ghost-btn" id="btn-sync-jump-parser" style="width:100%;padding:9px;">開啟智慧條文解析器 →</button>
+        </div>
+
+        <div id="sync-result-box" class="parser-preview hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Sheet Modal: Smart Promo Parser -->
+  <div id="parser-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="parser-modal-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="parser-modal-title">智慧解析優惠條文</h3>
+          <p class="modal-sub">輸入官網網址或貼上網路優惠公告，自動拆解條件、上限與到期日</p>
+        </div>
+        <button type="button" class="icon-close" id="btn-close-parser" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field-group">
+          <label class="field-label" for="parser-card-select">套用信用卡別</label>
+          <select id="parser-card-select" class="select-input"></select>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="parser-url-input">活動來源網址（選填，將顯示於優惠來源連結）</label>
+          <input id="parser-url-input" type="url" class="text-input" placeholder="https://www.ctbcbank.com/..." />
+        </div>
+
+        <div class="field-group">
+          <div class="label-row">
+            <label class="field-label" for="parser-text-input">或直接貼上優惠條文（支援離線解析）</label>
+          </div>
+          <div class="sample-bar">
+            <button type="button" class="mini-chip" id="btn-sample-1">範例：2027 Q1 日韓加碼</button>
+            <button type="button" class="mini-chip" id="btn-sample-2">範例：網購滿額登錄</button>
+          </div>
+          <textarea id="parser-text-input" rows="5" class="textarea-input" placeholder="例如：2027/1/1~2027/3/31 持 LINE Pay 卡於日本韓國實體商店刷卡單筆滿 3,000 元加碼回饋 6% LINE POINTS，每月上限 600 點，每週二限量 5,000 名需登錄。"></textarea>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="secondary-btn" id="btn-run-preview">立即預覽解析</button>
+          <button type="button" class="primary-btn" id="btn-save-parsed" disabled>寫入離線資料庫</button>
+        </div>
+
+        <div id="parser-preview-box" class="parser-preview hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

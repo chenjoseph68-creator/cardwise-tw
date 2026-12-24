@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.CardWise" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#097267</item>
+        <item name="colorPrimaryDark">#06534B</item>
+        <item name="colorAccent">#097267</item>
+        <item name="android:statusBarColor">#097267</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+    </style>
+</resources>

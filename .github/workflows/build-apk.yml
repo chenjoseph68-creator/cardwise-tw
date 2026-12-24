@@ -1,0 +1,72 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Export latest 33-bank offline catalog bundle & sync web assets
+        run: |
+          python3 backend/export_bundle.py
+          mkdir -p android/app/src/main/assets/www
+          cp frontend/index.html frontend/styles.css frontend/app.js frontend/offline_engine.js frontend/catalog_bundle.json android/app/src/main/assets/www/
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/CardWise-TW-v2.0.0.apk
+          ls -lh dist/CardWise-TW-v2.0.0.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardWise-TW-APK
+          path: dist/CardWise-TW-v2.0.0.apk
+
+      - name: Publish Direct Download Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: CardWise 台灣刷卡顧問 Android APK (v2.0.0)
+          body: |
+            ## CardWise 台灣刷卡顧問 v2.0.0 (Android APK)
+            - 完整收錄全台 **33 家發卡銀行**（131 張信用卡、287 條 2026 優惠規則）
+            - **100% 手機離線試算**：內建出門卡包（Carry Profiles）、點數換算與原始幣別保留
+            - **每筆優惠附來源連結 + 銀行官方活動登錄直達按鈕**
+            - 支援「手動更新」與遠端 `catalog_bundle.json` OTA 更新
+
+            ### 安裝方式
+            點擊下方 Assets 中的 `CardWise-TW-v2.0.0.apk` 下載至 Android 手機安裝即可。
+          files: dist/CardWise-TW-v2.0.0.apk
+          make_latest: true
