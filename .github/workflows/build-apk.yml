@@ -55,26 +55,25 @@ jobs:
         run: |
           rm -f android/app/cardwise-release.jks
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk dist/CardWise-TW-v2.4.0.apk
-          ls -lh dist/CardWise-TW-v2.4.0.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist/CardWise-TW-v2.5.0.apk
+          ls -lh dist/CardWise-TW-v2.5.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: CardWise-TW-APK
-          path: dist/CardWise-TW-v2.4.0.apk
+          path: dist/CardWise-TW-v2.5.0.apk
 
       - name: Publish Direct Download Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: CardWise 台灣刷卡顧問 Android APK (v2.4.0)
+          name: CardWise 台灣刷卡顧問 Android APK (v2.5.0)
           body: |
-            ## CardWise 台灣刷卡顧問 v2.4.0 (Android APK)
-            - **停辦／舊戶高階卡等完整支援**：
-              - 補齊 LINE Pay Mastercard（`鈦金卡`、`商務鈦金卡`、`世界卡`、`世界之極卡`）、VISA（`御璽卡`、`商務御璽卡`、`鼎極無限卡（邀請制）`），並於 JCB 標註 `晶緻卡（2026/6停辦・舊戶可用）`、`極緻卡（2026/1停辦・舊戶可用）`。
-              - 補齊 uniopen Mastercard／VISA 商務卡等與頂級卡等。
-              - 全台 33 家銀行所有卡片的卡等選單最底部均新增 **「＋ 自訂卡等（停辦／舊卡）…」**，可自由輸入任何停辦或特案卡等名稱並正常套用回饋試算！
-            - **直接覆蓋升級**：採用相同固定簽章金鑰，已安裝 v2.2.0 / v2.3.0 者下載 `CardWise-TW-v2.4.0.apk` 直接安裝即可無痛覆蓋升級。
-          files: dist/CardWise-TW-v2.4.0.apk
+            ## CardWise 台灣刷卡顧問 v2.5.0 (Android APK)
+            - **新增卡片關鍵字搜尋全面升級**：
+              - 在「我擁有的卡」頂部新增顯眼搜尋欄（附一鍵清除按鈕與即時筆數提示），輸入關鍵字時會**自動跨全台 33 家銀行搜尋**，支援空白分隔多關鍵字比對（銀行全名／簡稱／卡名／卡組織／卡等／回饋幣別）。
+              - 在「本次出門帶的卡」同步新增關鍵字搜尋欄，快速找出要帶出門的卡片或指定卡組織（如 `JCB`、`世界卡`）。
+            - **直接覆蓋升級**：採用相同固定簽章金鑰，已安裝 v2.2～v2.4 者下載 `CardWise-TW-v2.5.0.apk` 直接安裝即可無痛覆蓋升級。
+          files: dist/CardWise-TW-v2.5.0.apk
           make_latest: true

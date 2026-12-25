@@ -717,7 +717,7 @@ async function handleOfflineApi(path, options = {}) {
   if (pathname === "/api/health") {
     return {
       status: "ok",
-      app_version: "2.4.0",
+      app_version: "2.5.0",
       mode: "offline_apk",
       db_path: "手機本機離線儲存（localStorage + 內建 33 銀行優惠包）",
       banks_count: store.banks.length,

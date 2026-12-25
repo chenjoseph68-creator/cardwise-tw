@@ -1,6 +1,6 @@
 import { api, detectRuntimeMode, getRuntimeMode } from "./offline_engine.js";
 
-const APP_VERSION = "2.4.0";
+const APP_VERSION = "2.5.0";
 
 function getAppVersionInfo() {
   try {
@@ -194,6 +194,7 @@ const state = {
   walletFilterBank: "all",
   walletFilterCat: "all",
   walletSearch: "",
+  carrySearch: "",
   promoFilter: "wallet",
   promoFilterBank: "all",
   lastParsedPreview: null,
@@ -726,13 +727,30 @@ function renderCarryProfileView() {
     return;
   }
 
-  // Show packed variants first, then unpacked variants
-  const sorted = [...state.walletItems].sort(
-    (a, b) =>
-      Number(packedSet.has(b.wallet_id)) - Number(packedSet.has(a.wallet_id)) ||
-      a.card.sort_order - b.card.sort_order ||
-      a.selected_network.localeCompare(b.selected_network)
-  );
+  // Show packed variants first, then unpacked variants (with keyword search filter)
+  const bankNameMap = Object.fromEntries(state.banks.map((b) => [b.id, b.name]));
+  const carryQ = state.carrySearch.trim().toLowerCase();
+  const carryTokens = carryQ ? carryQ.split(/\s+/).filter(Boolean) : [];
+  $("#btn-clear-carry-search")?.classList.toggle("hidden", !carryQ);
+
+  const sorted = [...state.walletItems]
+    .filter((w) => {
+      if (!carryTokens.length) return true;
+      const c = w.card;
+      const hay = `${bankNameMap[c.bank_id] || ""} ${c.bank_short_name} ${c.name} ${w.selected_network} ${w.selected_tier} ${w.primary_currency_name}`.toLowerCase();
+      return carryTokens.every((t) => hay.includes(t));
+    })
+    .sort(
+      (a, b) =>
+        Number(packedSet.has(b.wallet_id)) - Number(packedSet.has(a.wallet_id)) ||
+        a.card.sort_order - b.card.sort_order ||
+        a.selected_network.localeCompare(b.selected_network)
+    );
+
+  if (sorted.length === 0) {
+    listEl.innerHTML = `<div class="empty-state">您持有的卡片中找不到符合「${escHtml(state.carrySearch.trim())}」的卡片。</div>`;
+    return;
+  }
 
   listEl.innerHTML = sorted
     .map((w) => {
@@ -763,7 +781,8 @@ function renderCarryProfileView() {
 }
 
 function renderWalletCatalog() {
-  const bankObj = state.banks.find((b) => b.id === state.walletFilterBank);
+  const bankMap = Object.fromEntries(state.banks.map((b) => [b.id, b]));
+  const bankObj = bankMap[state.walletFilterBank];
   const ownedTotal = state.walletItems.length;
   const ownedInBank = bankObj
     ? state.walletItems.filter((w) => w.card.bank_id === bankObj.id).length
@@ -778,25 +797,42 @@ function renderWalletCatalog() {
   } else {
     $("#bank-banner-eyebrow").textContent = "全台 33 家發卡銀行總覽";
     $("#bank-banner-title").textContent = `全台 ${state.banks.length} 家銀行（${state.cards.length} 張卡）`;
-    $("#bank-banner-desc").textContent = "同一張卡可依實際持有情況加入多張不同卡組織或卡等，所有設定自動離線儲存。";
+    $("#bank-banner-desc").textContent = "可直接輸入關鍵字跨銀行找卡加入，同一張卡也支援加入多張不同卡組織或卡等。";
     $("#wallet-bank-banner").style.background = "var(--jade)";
   }
 
-  const q = state.walletSearch.trim().toLowerCase();
+  const rawQ = state.walletSearch.trim();
+  const q = rawQ.toLowerCase();
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+  $("#btn-clear-card-search")?.classList.toggle("hidden", !rawQ);
+
   const filtered = state.cards.filter((c) => {
-    if (state.walletFilterBank !== "all" && c.bank_id !== state.walletFilterBank) return false;
+    // When user types a keyword, search across ALL 33 banks automatically so they never get stuck in another bank tab
+    if (!tokens.length && state.walletFilterBank !== "all" && c.bank_id !== state.walletFilterBank) return false;
     if (state.walletFilterCat === "owned" && !c.in_wallet) return false;
-    if (state.walletFilterCat !== "all" && state.walletFilterCat !== "owned" && c.category !== state.walletFilterCat) return false;
-    if (q) {
-      const hay = `${c.bank_short_name} ${c.name} ${c.summary} ${c.category} ${c.primary_currency_name}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+    if (!tokens.length && state.walletFilterCat !== "all" && state.walletFilterCat !== "owned" && c.category !== state.walletFilterCat) return false;
+    if (tokens.length) {
+      const fullBankName = bankMap[c.bank_id]?.name || "";
+      const hay = `${fullBankName} ${c.bank_short_name} ${c.name} ${c.summary} ${c.category} ${c.primary_currency_name} ${(c.networks || []).join(" ")} ${(c.tiers || []).join(" ")}`.toLowerCase();
+      if (!tokens.every((t) => hay.includes(t))) return false;
     }
     return true;
   });
 
+  const statusEl = $("#card-search-status");
+  if (statusEl) {
+    if (rawQ) {
+      statusEl.classList.remove("hidden");
+      statusEl.textContent = `跨全台 ${state.banks.length} 家銀行搜尋「${rawQ}」：共找到 ${filtered.length} 張卡片`;
+    } else {
+      statusEl.classList.add("hidden");
+      statusEl.textContent = "";
+    }
+  }
+
   const container = $("#cards-catalog-list");
   if (filtered.length === 0) {
-    container.innerHTML = `<div class="empty-state">找不到符合條件的信用卡，請調整銀行或搜尋關鍵字。</div>`;
+    container.innerHTML = `<div class="empty-state">找不到符合「${escHtml(rawQ || "此條件")}」的信用卡，請嘗試其他關鍵字（如銀行簡稱、卡名或點數名稱）。</div>`;
     return;
   }
 
@@ -1372,9 +1408,25 @@ function bindEvents() {
     await refreshAll();
   });
 
+  $("#input-carry-search").addEventListener("input", (e) => {
+    state.carrySearch = e.target.value;
+    renderCarryProfileView();
+  });
+
+  $("#btn-clear-carry-search").addEventListener("click", () => {
+    state.carrySearch = "";
+    $("#input-carry-search").value = "";
+    renderCarryProfileView();
+    $("#input-carry-search").focus();
+  });
+
   // Tab 2B: Owned Cards (All 33 Banks + Multi-Variant Support)
   $("#select-wallet-bank").addEventListener("change", (e) => {
     state.walletFilterBank = e.target.value;
+    if (state.walletSearch) {
+      state.walletSearch = "";
+      $("#input-card-search").value = "";
+    }
     renderBankControls();
     renderWalletCatalog();
   });
@@ -1383,6 +1435,10 @@ function bindEvents() {
     const btn = e.target.closest(".filter-chip");
     if (!btn) return;
     state.walletFilterBank = btn.dataset.bank;
+    if (state.walletSearch) {
+      state.walletSearch = "";
+      $("#input-card-search").value = "";
+    }
     renderBankControls();
     renderWalletCatalog();
   });
@@ -1390,6 +1446,13 @@ function bindEvents() {
   $("#input-card-search").addEventListener("input", (e) => {
     state.walletSearch = e.target.value;
     renderWalletCatalog();
+  });
+
+  $("#btn-clear-card-search").addEventListener("click", () => {
+    state.walletSearch = "";
+    $("#input-card-search").value = "";
+    renderWalletCatalog();
+    $("#input-card-search").focus();
   });
 
   $("#chips-wallet-cat").addEventListener("click", (e) => {

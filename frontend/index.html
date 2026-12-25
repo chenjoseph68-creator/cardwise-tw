@@ -24,7 +24,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>CardWise 刷卡顧問</h1>
-            <span id="app-version-pill" class="version-pill">v2.4.0</span>
+            <span id="app-version-pill" class="version-pill">v2.5.0</span>
           </div>
           <p id="header-subtitle" class="header-sub">載入全台 33 家銀行離線資料庫…</p>
         </div>
@@ -232,6 +232,13 @@
             <button type="button" class="danger-text-btn" id="btn-carry-delete" style="margin-left:auto;">刪除卡包</button>
           </div>
 
+          <!-- Carry Profile Keyword Search -->
+          <div class="search-wrap search-prominent" style="margin-bottom:10px;">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input id="input-carry-search" type="text" placeholder="輸入關鍵字篩選要帶出門的卡（銀行、卡名、JCB、世界卡…）" />
+            <button type="button" id="btn-clear-carry-search" class="clear-btn hidden" aria-label="清除搜尋">✕</button>
+          </div>
+
           <div id="carry-cards-list" class="cards-list"></div>
         </div>
 
@@ -250,6 +257,14 @@
           </div>
 
           <div class="sticky-controls">
+            <!-- Prominent Cross-Bank Keyword Search -->
+            <div class="search-wrap search-prominent">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input id="input-card-search" type="text" placeholder="輸入關鍵字快速找卡加入（如：uniopen、LINE Pay、CUBE、玉山、JCB…）" />
+              <button type="button" id="btn-clear-card-search" class="clear-btn hidden" aria-label="清除搜尋">✕</button>
+            </div>
+            <div id="card-search-status" class="search-status-hint hidden"></div>
+
             <!-- Bank Dropdown (Handles all 33 banks cleanly!) -->
             <div class="bank-picker-row">
               <select id="select-wallet-bank" class="select-input" aria-label="選擇發卡銀行"></select>
@@ -257,9 +272,6 @@
             </div>
             <!-- Popular Bank Quick Pills -->
             <div class="chip-scroll" id="chips-wallet-bank"></div>
-            <div class="search-wrap">
-              <input id="input-card-search" type="search" placeholder="搜尋卡別或銀行（如 Unicard、CUBE、星展 eco、LINE Pay、吉鶴卡…）" />
-            </div>
             <div class="chip-scroll" id="chips-wallet-cat">
               <button type="button" class="filter-chip active" data-cat="all">全部卡別</button>
               <button type="button" class="filter-chip" data-cat="owned">已持有</button>

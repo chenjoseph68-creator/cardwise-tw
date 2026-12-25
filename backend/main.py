@@ -233,7 +233,7 @@ def health():
         last_sync = conn.execute("SELECT created_at FROM sync_logs ORDER BY id DESC LIMIT 1").fetchone()
     return {
         "status": "ok",
-        "app_version": "2.4.0",
+        "app_version": "2.5.0",
         "mode": "server_sqlite",
         "db_path": str(DB_PATH),
         "banks_count": banks_cnt,

@@ -1938,3 +1938,37 @@ body {
   border-color: var(--jade);
   color: #ffffff;
 }
+
+/* ========== V2.5 Prominent Keyword Search Bar ========== */
+
+.search-prominent {
+  position: relative;
+}
+
+.search-prominent .search-icon {
+  position: absolute;
+  left: 11px;
+  font-size: 13.5px;
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+.search-prominent input {
+  background: #ffffff;
+  border: 1.5px solid hsl(172, 34%, 76%);
+  padding-left: 34px;
+  padding-right: 34px;
+  box-shadow: var(--shadow-sm);
+}
+
+.search-prominent input:focus {
+  border-color: var(--jade);
+  box-shadow: 0 0 0 3px var(--jade-soft);
+}
+
+.search-status-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--jade-text);
+  padding: 2px 4px;
+}
